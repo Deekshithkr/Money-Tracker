@@ -609,7 +609,7 @@ private fun AddOrEditRecurringDialog(
                 }
 
                 if (selectedMethod == PaymentMethod.CREDIT_CARD && creditCards.isNotEmpty()) {
-                    Text("Linked Credit Card", color = Color(0xFFA5B4FC), fontSize = 12.sp)
+                    Text("Linked Credit Card", color = PrimaryNeon, fontSize = 12.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(creditCards) { card ->
                             FilterChip(

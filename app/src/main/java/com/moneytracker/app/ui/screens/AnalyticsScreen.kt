@@ -452,10 +452,10 @@ fun AnalyticsScreen(
                             val percent = ((methodSpend.totalAmount / totalMethodSpend) * 100).toInt()
                             val methodColor = when (methodSpend.paymentMethod) {
                                 PaymentMethod.CREDIT_CARD -> PrimaryNeon
-                                PaymentMethod.UPI -> Color(0xFF10B981)
-                                PaymentMethod.DEBIT_CARD -> Color(0xFF38BDF8)
-                                PaymentMethod.CASH -> Color(0xFFFBBF24)
-                                PaymentMethod.NET_BANKING -> Color(0xFFA855F7)
+                                PaymentMethod.UPI -> IncomeGreen
+                                PaymentMethod.DEBIT_CARD -> Color(0xFF94A3B8)
+                                PaymentMethod.CASH -> Color(0xFFF59E0B)
+                                PaymentMethod.NET_BANKING -> Color(0xFF64748B)
                             }
 
                             Column(modifier = Modifier.padding(vertical = 6.dp)) {

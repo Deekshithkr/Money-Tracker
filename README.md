@@ -26,37 +26,34 @@ A modern, high-performance personal finance Android application built using **Je
 - **Savings Ratio Meter**: Calculates real-time savings rate and net disposable surplus.
 - **Key Metrics**: Average daily burn rate, top spending categories, and projected monthly expense.
 
-### 4. 💳 Dedicated Credit Card Command Center
-*(Requirement: "how much paid using credit card")*
-- **Total Credit Card Spend**: Real-time aggregation of all credit card charges for the current billing cycle.
-- **Realistic Credit Card Carousel**: Visual card graphics with bank branding, masked numbers (`•••• •••• •••• 4892`), and metallic EMV chip.
-- **Credit Limit & Utilization Meter**: Color-coded progress bar (🟢 Green <30% Safe, 🟡 Amber 30-60%, 🔴 Red >60% Alert) to protect credit scores.
-- **Billing Cycle & Due Date Countdown**: Statement generation day and payment due countdown.
-- **1-Tap Settle / Pay Bill**: Dialog to record bill settlement transfers directly from bank account.
+### 4. 🏦 Unified Accounts Hub (Banks & Credit Cards)
+- **Single Place to Add & Manage**: Add and track both **Bank Accounts** (Savings, Current, Wallet) and **Credit Cards** together inside the **Accounts** tab and Settings.
+- **Total Credit Card Spend & Utilization**: Real-time aggregation of credit card charges, unpaid outstanding bill amount, and utilization meter (`<30%` Green, `30–60%` Amber, `>60%` Red).
+- **1-Tap Settle / Pay Bill**: Record bill settlement transfers directly from your bank account.
 
 ### 5. 🔄 Recurring Credits & Debits Engine
 *(Requirement: "include recurring credits and debits like salary, loan and all")*
 - **Recurring Credits**: Monthly salary credits, rental income, and freelance retainers.
-- **Loan EMI Tracker**:
-  - Home Loan EMI, Car Loan EMI, Personal Loan EMI.
-  - Visual tenure progress bars (e.g., *Paid 34 of 240 months*).
-  - Total principal paid so far vs remaining balance.
-  - 1-tap "Record EMI Paid" action.
-- **Fixed Outflows & Subscriptions**:
-  - Netflix, Spotify, Prime Video, High-speed fiber internet, Mutual Fund SIPs.
-- **Committed Cashflow Banner**: Calculates Net Monthly Fixed Surplus (Fixed Inflow minus Fixed Outflows).
-- **Months Left & Overdue Alerts**: Tracks months remaining (including current month) with 1-tap "Mark Paid" and automatic red **OVERDUE** status transitions if a month passes unpaid.
+- **Loan EMI Tracker**: Home Loan, Car Loan, and Personal Loan tenure progress bars with principal paid vs remaining balance.
+- **Months Left & Overdue Alerts**: Tracks months remaining (including current month) with 1-tap **Mark Paid / Received** and automatic red **OVERDUE** status transitions if a month passes unpaid.
 
-### 6. 📩 New Messages (SMS Transaction Reader)
-- Scans bank debit/credit SMS alerts directly on-device (`READ_SMS`) with 1-click **Add** confirmation showing parsed Amount and Debit/Credit toggle.
+### 6. 📩 Smart Messages (SMS Reader & New Bank Confirmation)
+- Scans bank debit/credit SMS alerts on-device (`READ_SMS`), extracting Amount, Debit/Credit type, Card/Account last 4 digits, and Bank/Issuer name (supporting Indian DLT headers and generic bank names).
+- **New Bank / Card Confirmation**: If a message detects a bank/issuer not yet saved in your Accounts, confirms inline whether it is a **Bank Account** or **Credit Card** and auto-creates + links it on save.
 
-### 7. 🔐 Thumb / Biometric Security & Google Drive Backup
-- Protects the app at launch (and when switching back from background) using fingerprint/device lock + optional 4-digit backup PIN.
-- 100% Offline-first local Room SQLite storage with direct **Google Drive JSON Backup & Restore** and Excel CSV export.
+### 7. 🎯 Monthly Budgets & Threshold Notifications
+- Set an **Overall Monthly Budget** as well as per-**Category** spending limits with configurable alert thresholds (default **80%**).
+- Automatically triggers local Android notifications when any budget reaches its **Almost Complete** threshold or **Exceeded** limit.
 
-### 8. 📅 Date Range & Previous Month Filtering
-- Browse any previous month or pick custom **From – To** date ranges across Overview, Visual Analytics, Credit Cards, and History.
-- Bidirectional linked updates: editing or deleting any transaction, card settlement, EMI payment, or repayment automatically updates all linked balances and schedules.
+### 8. 🔐 Masked Balances, Thumb Security & Google Drive Backup
+- **Privacy Balance Masking**: Masks account, net disposable, card, and budget balances (`₹••••••`) by default until verified with **Thumbprint / Biometrics** or a **4-Digit Privacy PIN**.
+- **App Lock**: Protects opening and background resume using device biometrics/lock + 4-digit backup PIN.
+- **Offline-First & Backup**: Local Room SQLite storage with direct **Google Drive JSON Backup & Restore** and Excel CSV export.
+
+### 9. 📅 Date Range Filtering & Minimalist 2–3 Color UI
+- Browse previous months or pick custom **From – To** date ranges across Overview, Visual Analytics, Accounts, Budgets, and History.
+- Bidirectional linked updates across balances, card utilization, budgets, loans, and repayments.
+- Clean Obsidian Slate & Emerald (`#10B981`) fintech design.
 
 ---
 

@@ -64,6 +64,7 @@ import com.moneytracker.app.ui.theme.IncomeGreen
 import com.moneytracker.app.ui.theme.PrimaryNeon
 import com.moneytracker.app.ui.theme.SurfaceDark
 import com.moneytracker.app.ui.theme.SurfaceElevated
+import com.moneytracker.app.ui.theme.WarningAmber
 import com.moneytracker.app.util.SmsTransactionParser
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -92,7 +93,11 @@ fun AddTransactionSheet(
         bankName: String?,
         note: String,
         dateMillis: Long,
-        smsHash: String?
+        smsHash: String?,
+        newAccountTypeChoice: String?,
+        newAccountName: String?,
+        newAccountLast4: String?,
+        newCardLimit: Double
     ) -> Unit
 ) {
     val initialType = editingTransaction?.type ?: prefillSms?.detectedType ?: defaultType
@@ -110,23 +115,43 @@ fun AddTransactionSheet(
     }
     val initialMethod = editingTransaction?.paymentMethod ?: prefillSms?.detectedMethod ?: PaymentMethod.UPI
 
-    val matchedCardId = remember(creditCards, editingTransaction, prefillSms) {
-        editingTransaction?.creditCardId ?: prefillSms?.let { sms ->
-            creditCards.find { card ->
-                (!sms.detectedCardLast4.isNullOrBlank() && card.last4Digits == sms.detectedCardLast4) ||
-                    (!sms.detectedBankName.isNullOrBlank() && card.bankName.contains(sms.detectedBankName.split(" ").first(), ignoreCase = true))
-            }?.id
-        } ?: creditCards.firstOrNull()?.id
+    val detectedBankLabel = prefillSms?.detectedBankName?.trim()?.takeIf { it.isNotBlank() }
+    val detectedLast4 = prefillSms?.detectedCardLast4?.trim()?.takeIf { it.isNotBlank() }
+
+    val smsMatchedCard = remember(creditCards, prefillSms) {
+        prefillSms?.let {
+            SmsTransactionParser.findMatchingCard(it.detectedBankName, it.detectedCardLast4, creditCards)
+        }
+    }
+    val smsMatchedBank = remember(bankAccounts, prefillSms) {
+        prefillSms?.let {
+            SmsTransactionParser.findMatchingBank(it.detectedBankName, it.detectedCardLast4, bankAccounts)
+        }
     }
 
-    val matchedBankId = remember(bankAccounts, editingTransaction, prefillSms) {
-        editingTransaction?.bankAccountId ?: prefillSms?.let { sms ->
-            bankAccounts.find { bank ->
-                (!sms.detectedCardLast4.isNullOrBlank() && bank.accountNumberLast4 == sms.detectedCardLast4) ||
-                    (!sms.detectedBankName.isNullOrBlank() && bank.bankName.contains(sms.detectedBankName.split(" ").first(), ignoreCase = true))
-            }?.id
-        } ?: bankAccounts.firstOrNull()?.id
+    val isNewDetectedBank = prefillSms != null &&
+        detectedBankLabel != null &&
+        smsMatchedBank == null &&
+        smsMatchedCard == null
+
+    val matchedCardId = remember(creditCards, editingTransaction, smsMatchedCard) {
+        editingTransaction?.creditCardId ?: smsMatchedCard?.id ?: creditCards.firstOrNull()?.id
     }
+
+    val matchedBankId = remember(bankAccounts, editingTransaction, smsMatchedBank) {
+        editingTransaction?.bankAccountId ?: smsMatchedBank?.id ?: bankAccounts.firstOrNull()?.id
+    }
+
+    var newAccountTypeChoice by remember {
+        mutableStateOf(
+            if (isNewDetectedBank) {
+                if (initialMethod == PaymentMethod.CREDIT_CARD) "CARD" else "BANK"
+            } else null
+        )
+    }
+    var newAccountName by remember { mutableStateOf(detectedBankLabel ?: "") }
+    var newAccountLast4 by remember { mutableStateOf(detectedLast4 ?: "") }
+    var newCardLimitText by remember { mutableStateOf("100000") }
 
     var type by remember { mutableStateOf(initialType) }
     var title by remember { mutableStateOf(initialTitle) }
@@ -195,6 +220,100 @@ fun AddTransactionSheet(
                         fontSize = 11.sp,
                         lineHeight = 15.sp
                     )
+                }
+
+                if (isNewDetectedBank) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SurfaceElevated)
+                            .border(1.dp, WarningAmber.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "New Issuer Detected: ${detectedBankLabel.orEmpty()}",
+                            color = WarningAmber,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Confirm if this is a Bank Account or Credit Card (Credit Bank) to save and auto-link future SMS:",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                "BANK" to "Bank Account",
+                                "CARD" to "Credit Card",
+                                null to "Skip"
+                            ).forEach { (choiceKey, choiceLabel) ->
+                                val isSelected = newAccountTypeChoice == choiceKey
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        newAccountTypeChoice = choiceKey
+                                        when (choiceKey) {
+                                            "CARD" -> selectedPaymentMethod = PaymentMethod.CREDIT_CARD
+                                            "BANK" -> if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD) {
+                                                selectedPaymentMethod = PaymentMethod.UPI
+                                            }
+                                        }
+                                    },
+                                    label = { Text(choiceLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = if (choiceKey == null) Color(0xFF475569) else PrimaryNeon,
+                                        selectedLabelColor = Color.White
+                                    )
+                                )
+                            }
+                        }
+
+                        if (newAccountTypeChoice != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = newAccountName,
+                                    onValueChange = { newAccountName = it },
+                                    label = { Text(if (newAccountTypeChoice == "CARD") "Card / Bank Name" else "Bank Name", fontSize = 11.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1.4f)
+                                )
+                                OutlinedTextField(
+                                    value = newAccountLast4,
+                                    onValueChange = { if (it.length <= 4) newAccountLast4 = it.filter(Char::isDigit) },
+                                    label = { Text("Last 4", fontSize = 11.sp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(0.7f)
+                                )
+                            }
+                            if (newAccountTypeChoice == "CARD") {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = newCardLimitText,
+                                    onValueChange = { newCardLimitText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    label = { Text("Credit Limit ($currencySymbol)", fontSize = 11.sp) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -404,10 +523,17 @@ fun AddTransactionSheet(
             // Credit Card Selector
             if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD) {
                 Spacer(modifier = Modifier.height(10.dp))
-                if (creditCards.isNotEmpty()) {
+                if (newAccountTypeChoice == "CARD" && newAccountName.isNotBlank()) {
+                    Text(
+                        text = "New Credit Card '${newAccountName.trim()}' will be added and linked automatically.",
+                        color = PrimaryNeon,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (creditCards.isNotEmpty()) {
                     Text(
                         text = "Select Credit Card",
-                        color = Color(0xFFA5B4FC),
+                        color = PrimaryNeon,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -419,7 +545,7 @@ fun AddTransactionSheet(
                                 onClick = { selectedCreditCardId = card.id },
                                 label = { Text("${card.cardName} (••${card.last4Digits})") },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(card.cardGradientStart),
+                                    selectedContainerColor = PrimaryNeon,
                                     selectedLabelColor = Color.White
                                 )
                             )
@@ -427,7 +553,7 @@ fun AddTransactionSheet(
                     }
                 } else {
                     Text(
-                        text = "Tip: Add your cards in the Cards tab to track per-card utilization.",
+                        text = "Tip: Add cards in Accounts to track per-card utilization.",
                         color = Color(0xFF94A3B8),
                         fontSize = 11.sp
                     )
@@ -435,31 +561,41 @@ fun AddTransactionSheet(
             }
 
             // Linked Bank Account Selector
-            if (bankAccounts.isNotEmpty() && selectedPaymentMethod != PaymentMethod.CREDIT_CARD) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Link Bank Account (Updates Cash Flow)",
-                    color = Color(0xFF34D399),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD) {
+                if (newAccountTypeChoice == "BANK" && newAccountName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "New Bank Account '${newAccountName.trim()}' will be added and linked automatically.",
+                        color = IncomeGreen,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (bankAccounts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Link Bank Account (Updates Cash Flow)",
+                        color = IncomeGreen,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(bankAccounts) { bank ->
-                        FilterChip(
-                            selected = selectedBankAccountId == bank.id,
-                            onClick = {
-                                selectedBankAccountId = if (selectedBankAccountId == bank.id) null else bank.id
-                            },
-                            label = {
-                                Text("${bank.bankName} ${if (bank.accountNumberLast4.isNotBlank()) "(••${bank.accountNumberLast4})" else ""}")
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF10B981),
-                                selectedLabelColor = Color.White
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(bankAccounts) { bank ->
+                            FilterChip(
+                                selected = selectedBankAccountId == bank.id,
+                                onClick = {
+                                    selectedBankAccountId = if (selectedBankAccountId == bank.id) null else bank.id
+                                },
+                                label = {
+                                    Text("${bank.bankName} ${if (bank.accountNumberLast4.isNotBlank()) "(••${bank.accountNumberLast4})" else ""}")
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = IncomeGreen,
+                                    selectedLabelColor = Color.White
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -482,19 +618,25 @@ fun AddTransactionSheet(
             Button(
                 onClick = {
                     if (title.isNotBlank() && parsedAmt > 0) {
-                        val chosenBank = bankAccounts.find { it.id == selectedBankAccountId }
+                        val effectiveNewChoice = if (newAccountTypeChoice != null && newAccountName.isNotBlank()) newAccountTypeChoice else null
+                        val chosenBank = if (effectiveNewChoice == null) bankAccounts.find { it.id == selectedBankAccountId } else null
+                        val parsedLimit = newCardLimitText.trim().toDoubleOrNull() ?: 100000.0
                         onSave(
                             title.trim(),
                             parsedAmt,
                             type,
                             selectedCategory,
                             selectedPaymentMethod,
-                            if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD) selectedCreditCardId else null,
-                            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD) selectedBankAccountId else null,
-                            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD) chosenBank?.bankName else null,
+                            if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) selectedCreditCardId else null,
+                            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) selectedBankAccountId else null,
+                            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) chosenBank?.bankName else null,
                             note.trim(),
                             selectedDateMillis,
-                            prefillSms?.smsHash ?: editingTransaction?.smsHash
+                            prefillSms?.smsHash ?: editingTransaction?.smsHash,
+                            effectiveNewChoice,
+                            if (effectiveNewChoice != null) newAccountName.trim() else null,
+                            if (effectiveNewChoice != null) newAccountLast4.trim() else null,
+                            parsedLimit
                         )
                         onDismiss()
                     } else {

@@ -2,7 +2,9 @@ package com.moneytracker.app.util
 
 import android.content.Context
 import android.provider.Telephony
+import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.Category
+import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.TransactionType
@@ -37,19 +39,43 @@ object SmsTransactionParser {
         "AXIS" to "Axis Bank",
         "KOTAK" to "Kotak Mahindra",
         "PNB" to "Punjab National Bank",
+        "BANK OF BARODA" to "Bank of Baroda",
         "BOB" to "Bank of Baroda",
         "IDFC" to "IDFC First Bank",
-        "YES" to "Yes Bank",
+        "YES BANK" to "Yes Bank",
+        "YESBK" to "Yes Bank",
         "INDUS" to "IndusInd Bank",
-        "FED" to "Federal Bank",
+        "FEDERAL" to "Federal Bank",
+        "FEDBK" to "Federal Bank",
         "CANARA" to "Canara Bank",
-        "UNION" to "Union Bank",
+        "UNION BANK" to "Union Bank",
+        "BANK OF INDIA" to "Bank of India",
+        "BOI" to "Bank of India",
+        "INDIAN BANK" to "Indian Bank",
+        "IOB" to "Indian Overseas Bank",
+        "UCO" to "UCO Bank",
+        "IDBI" to "IDBI Bank",
+        "BANDHAN" to "Bandhan Bank",
+        "DBS" to "DBS Bank",
+        "AU BANK" to "AU Small Finance Bank",
+        "AUBANK" to "AU Small Finance Bank",
+        "ONECARD" to "OneCard",
+        "SLICE" to "Slice",
+        "JUPITER" to "Jupiter Bank",
+        "SCB" to "Standard Chartered",
+        "STANDARD CHARTERED" to "Standard Chartered",
         "AMEX" to "American Express",
+        "AMERICAN EXPRESS" to "American Express",
         "RBL" to "RBL Bank",
         "CITI" to "Citibank",
         "HSBC" to "HSBC",
+        "CHASE" to "Chase",
         "PAYTM" to "Paytm Payments Bank",
         "AIRTEL" to "Airtel Payments Bank"
+    )
+
+    private val GENERIC_BANK_REGEX = Regex(
+        "(?i)(?:from|on|via|using|your)\\s+([A-Z][A-Za-z0-9&\\- ]{2,28}\\s+(?:Bank|Credit Card|Card))"
     )
 
     private val AMOUNT_REGEX_CURRENCY = Regex(
@@ -215,7 +241,21 @@ object SmsTransactionParser {
 
     private fun detectBankName(sender: String, body: String): String? {
         val combined = "${sender.uppercase(Locale.ENGLISH)} ${body.uppercase(Locale.ENGLISH)}"
-        return BANK_PATTERNS.firstOrNull { (key, _) -> combined.contains(key) }?.second
+        BANK_PATTERNS.firstOrNull { (key, _) -> combined.contains(key) }?.let { return it.second }
+
+        val bodyBankMatch = GENERIC_BANK_REGEX.find(body)?.groupValues?.getOrNull(1)?.trim()
+        if (!bodyBankMatch.isNullOrBlank()) {
+            return bodyBankMatch.replace(Regex("(?i)\\s+(?:Credit Card|Card)$"), "").trim()
+        }
+
+        // Fallback to Indian/standard DLT sender code e.g. AD-SARASW -> SARASW (ignoring generic non-bank words)
+        val dltMatch = Regex("^[A-Za-z]{2}-([A-Za-z]{3,12})$").find(sender.trim())
+        val code = dltMatch?.groupValues?.getOrNull(1)?.uppercase(Locale.ENGLISH)
+        val nonBankSenders = setOf("TXN", "INFO", "ALERT", "ALERTS", "MSG", "OTP", "VERIFY", "PROMO", "NOTICE", "UPDATE")
+        if (!code.isNullOrBlank() && code !in nonBankSenders) {
+            return code
+        }
+        return null
     }
 
     private fun extractMerchant(
@@ -235,6 +275,45 @@ object SmsTransactionParser {
         }
         val cleanBank = bankName ?: sender.replace(Regex("^[A-Z]{2}-"), "").take(12)
         return "$cleanBank ${if (type == TransactionType.INCOME) "Credit" else "Payment"}".trim()
+    }
+
+    fun findMatchingBank(
+        detectedBankName: String?,
+        detectedLast4: String?,
+        bankAccounts: List<BankAccountEntity>
+    ): BankAccountEntity? {
+        if (!detectedLast4.isNullOrBlank()) {
+            bankAccounts.find { it.accountNumberLast4 == detectedLast4 }?.let { return it }
+        }
+        if (!detectedBankName.isNullOrBlank()) {
+            val token = detectedBankName.split(" ").firstOrNull()?.trim().orEmpty()
+            return bankAccounts.find { bank ->
+                bank.bankName.equals(detectedBankName, ignoreCase = true) ||
+                    (token.length >= 3 && bank.bankName.contains(token, ignoreCase = true)) ||
+                    (bank.bankName.split(" ").firstOrNull()?.let { it.length >= 3 && detectedBankName.contains(it, ignoreCase = true) } == true)
+            }
+        }
+        return null
+    }
+
+    fun findMatchingCard(
+        detectedBankName: String?,
+        detectedLast4: String?,
+        creditCards: List<CreditCardEntity>
+    ): CreditCardEntity? {
+        if (!detectedLast4.isNullOrBlank()) {
+            creditCards.find { it.last4Digits == detectedLast4 }?.let { return it }
+        }
+        if (!detectedBankName.isNullOrBlank()) {
+            val token = detectedBankName.split(" ").firstOrNull()?.trim().orEmpty()
+            return creditCards.find { card ->
+                card.bankName.equals(detectedBankName, ignoreCase = true) ||
+                    card.cardName.equals(detectedBankName, ignoreCase = true) ||
+                    (token.length >= 3 && (card.bankName.contains(token, ignoreCase = true) || card.cardName.contains(token, ignoreCase = true))) ||
+                    (card.bankName.split(" ").firstOrNull()?.let { it.length >= 3 && detectedBankName.contains(it, ignoreCase = true) } == true)
+            }
+        }
+        return null
     }
 
     private fun sha256(input: String): String {

@@ -3,6 +3,7 @@ package com.moneytracker.app.data
 import androidx.room.withTransaction
 import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BorrowedItemEntity
+import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
@@ -21,7 +22,8 @@ class MoneyTrackerRepository(
     private val recurringDao: RecurringDao,
     private val borrowedDao: BorrowedDao,
     private val bankAccountDao: BankAccountDao,
-    private val processedSmsDao: ProcessedSmsDao
+    private val processedSmsDao: ProcessedSmsDao,
+    private val budgetDao: BudgetDao
 ) {
     val allTransactions: Flow<List<TransactionEntity>> = transactionDao.getAllTransactions()
     val recentTransactions: Flow<List<TransactionEntity>> = transactionDao.getRecentTransactions(25)
@@ -34,6 +36,7 @@ class MoneyTrackerRepository(
     val allBorrowedItems: Flow<List<BorrowedItemEntity>> = borrowedDao.getAllBorrowedItems()
     val activeBorrowedItems: Flow<List<BorrowedItemEntity>> = borrowedDao.getActiveBorrowedItems()
     val visibleSmsMessages: Flow<List<ProcessedSmsEntity>> = processedSmsDao.getVisibleSms()
+    val allBudgets: Flow<List<BudgetEntity>> = budgetDao.getAllBudgets()
 
     fun getCategorySpending(startTime: Long, endTime: Long): Flow<List<CategorySpend>> =
         transactionDao.getCategorySpending(startTime, endTime)
@@ -319,6 +322,31 @@ class MoneyTrackerRepository(
         processedSmsDao.upsert(sms.copy(isDismissed = true))
     }
 
+    suspend fun addBudget(budget: BudgetEntity): Long {
+        val existing = budgetDao.getByCategoryName(budget.categoryName)
+        return if (existing != null) {
+            budgetDao.update(
+                existing.copy(
+                    monthlyLimit = budget.monthlyLimit,
+                    alertThresholdPercent = budget.alertThresholdPercent,
+                    isActive = budget.isActive
+                )
+            )
+            existing.id
+        } else {
+            budgetDao.insert(budget)
+        }
+    }
+
+    suspend fun updateBudget(budget: BudgetEntity) =
+        budgetDao.update(budget)
+
+    suspend fun deleteBudget(budget: BudgetEntity) =
+        budgetDao.delete(budget)
+
+    suspend fun getActiveBudgetsSnapshot(): List<BudgetEntity> =
+        budgetDao.getActiveBudgetsSnapshot()
+
     suspend fun clearAllData() {
         database.clearAllData()
     }
@@ -328,12 +356,14 @@ class MoneyTrackerRepository(
         bankAccounts: List<BankAccountEntity>,
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>
+        borrowedItems: List<BorrowedItemEntity>,
+        budgets: List<BudgetEntity> = emptyList()
     ) = database.withTransaction {
         if (transactions.isNotEmpty()) transactionDao.insertAll(transactions)
         if (creditCards.isNotEmpty()) creditCardDao.insertAll(creditCards)
         if (recurringItems.isNotEmpty()) recurringDao.insertAll(recurringItems)
         bankAccounts.forEach { bankAccountDao.insertBankAccount(it) }
         borrowedItems.forEach { borrowedDao.insert(it) }
+        budgets.forEach { budgetDao.insert(it) }
     }
 }

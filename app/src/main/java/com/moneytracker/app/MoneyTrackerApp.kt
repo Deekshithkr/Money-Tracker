@@ -18,7 +18,8 @@ class MoneyTrackerApp : Application() {
             recurringDao = database.recurringDao(),
             borrowedDao = database.borrowedDao(),
             bankAccountDao = database.bankAccountDao(),
-            processedSmsDao = database.processedSmsDao()
+            processedSmsDao = database.processedSmsDao(),
+            budgetDao = database.budgetDao()
         )
     }
 }

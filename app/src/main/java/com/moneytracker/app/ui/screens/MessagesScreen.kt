@@ -159,7 +159,7 @@ fun MessagesScreen(
                         Icon(
                             imageVector = Icons.Default.ContentPaste,
                             contentDescription = "Paste SMS",
-                            tint = Color(0xFF38BDF8),
+                            tint = PrimaryNeon,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -256,7 +256,7 @@ fun MessagesScreen(
                         .padding(bottom = 14.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(SurfaceElevated)
-                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                        .border(1.dp, PrimaryNeon.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
                         .padding(16.dp)
                 ) {
                     Column {

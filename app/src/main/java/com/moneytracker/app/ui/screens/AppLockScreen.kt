@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,11 +62,7 @@ fun AppLockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF090D16), BgDark, Color(0xFF111936))
-                )
-            )
+            .background(BgDark)
             .padding(28.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -75,7 +70,7 @@ fun AppLockScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
-                .background(SurfaceElevated.copy(alpha = 0.9f))
+                .background(SurfaceElevated)
                 .border(1.dp, BorderDark, RoundedCornerShape(28.dp))
                 .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -85,18 +80,14 @@ fun AppLockScreen(
                 modifier = Modifier
                     .size(86.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(PrimaryNeon.copy(alpha = 0.25f), IncomeGreen.copy(alpha = 0.25f))
-                        )
-                    )
+                    .background(PrimaryNeon.copy(alpha = 0.16f))
                     .border(1.5.dp, PrimaryNeon.copy(alpha = 0.6f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isBiometricAvailable) Icons.Default.Fingerprint else Icons.Default.Lock,
                     contentDescription = "Biometric Security",
-                    tint = Color(0xFF34D399),
+                    tint = PrimaryNeon,
                     modifier = Modifier.size(46.dp)
                 )
             }
@@ -160,7 +151,7 @@ fun AppLockScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Use 4-Digit App PIN", color = Color(0xFFA5B4FC), fontSize = 13.sp)
+                        Text("Use 4-Digit App PIN", color = PrimaryNeon, fontSize = 13.sp)
                     }
                 }
             } else if (showPinEntry || hasCustomPin) {
@@ -216,7 +207,7 @@ fun AppLockScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Use Thumbprint Instead", color = Color(0xFFA5B4FC), fontSize = 13.sp)
+                        Text("Use Thumbprint Instead", color = PrimaryNeon, fontSize = 13.sp)
                     }
                 }
             } else {

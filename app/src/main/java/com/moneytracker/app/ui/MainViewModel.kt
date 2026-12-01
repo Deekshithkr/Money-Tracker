@@ -11,6 +11,7 @@ import com.moneytracker.app.data.PaymentMethodSpend
 import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BankAccountType
 import com.moneytracker.app.model.BorrowedItemEntity
+import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
@@ -18,6 +19,9 @@ import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
+import com.moneytracker.app.notification.BudgetAlertHelper
+import com.moneytracker.app.notification.BudgetProgressInfo
+import com.moneytracker.app.notification.BudgetStatusState
 import com.moneytracker.app.sync.GoogleAuthDriveHelper
 import com.moneytracker.app.sync.UserDataSnapshot
 import com.moneytracker.app.sync.UserProfile
@@ -76,7 +80,9 @@ data class DashboardUiState(
     val borrowedItems: List<BorrowedItemEntity> = emptyList(),
     val totalBorrowedPending: Double = 0.0,
     val visibleSmsMessages: List<ProcessedSmsEntity> = emptyList(),
-    val pendingSmsCount: Int = 0
+    val pendingSmsCount: Int = 0,
+    val budgetProgressList: List<BudgetProgressInfo> = emptyList(),
+    val budgetAlertCount: Int = 0
 )
 
 private data class CoreData(
@@ -141,6 +147,9 @@ class MainViewModel(
     val visibleSmsMessages: StateFlow<List<ProcessedSmsEntity>> = repository.visibleSmsMessages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allBudgets: StateFlow<List<BudgetEntity>> = repository.allBudgets
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _userProfile = MutableStateFlow(UserProfile())
     val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
 
@@ -194,9 +203,10 @@ class MainViewModel(
         ) { loans, nonLoans, allTx, borrowed, smsList ->
             ExtraData(loans, nonLoans, allTx, borrowed, smsList)
         },
+        repository.allBudgets,
         _selectedBankFilterId,
         _dateFilter
-    ) { core, extra, selectedBankId, filter ->
+    ) { core, extra, budgets, selectedBankId, filter ->
         val cards = core.cards
         val activeRecurring = core.activeRecurring
         val allRecurring = core.allRecurring
@@ -313,6 +323,20 @@ class MainViewModel(
         }
         val pendingSmsCount = smsList.count { !it.isAdded && !it.isDismissed }
 
+        // Evaluate budgets for current period (if month/custom selected, evaluate against period expenses; otherwise current month)
+        val budgetPeriodExpenses = if (filter.type == DateFilterType.ALL_TIME) {
+            val curMonth = DateRangeHelper.monthRange(0)
+            allTx.filter { it.type == TransactionType.EXPENSE && it.dateMillis in curMonth.startMillis..curMonth.endMillis }
+        } else {
+            periodAllTx.filter { it.type == TransactionType.EXPENSE }
+        }
+        val budgetProgressList = budgets.filter { it.isActive }.map { budget ->
+            BudgetAlertHelper.evaluateBudget(budget, budgetPeriodExpenses)
+        }
+        val budgetAlertCount = budgetProgressList.count {
+            it.state == BudgetStatusState.ALMOST_COMPLETE || it.state == BudgetStatusState.EXCEEDED
+        }
+
         DashboardUiState(
             selectedBankId = selectedBankId,
             dateFilter = filter,
@@ -340,7 +364,9 @@ class MainViewModel(
             borrowedItems = borrowedItems,
             totalBorrowedPending = totalPending,
             visibleSmsMessages = smsList,
-            pendingSmsCount = pendingSmsCount
+            pendingSmsCount = pendingSmsCount,
+            budgetProgressList = budgetProgressList,
+            budgetAlertCount = budgetAlertCount
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState())
 
@@ -359,29 +385,109 @@ class MainViewModel(
         bankName: String? = null,
         note: String = "",
         dateMillis: Long = System.currentTimeMillis(),
-        smsHash: String? = null
+        smsHash: String? = null,
+        newAccountTypeChoice: String? = null, // "BANK" or "CARD" when auto-creating a newly detected SMS bank/card
+        newAccountName: String? = null,
+        newAccountLast4: String? = null,
+        newCardLimit: Double = 100000.0,
+        appContext: Context? = null
     ) {
         viewModelScope.launch(safeHandler) {
+            var finalBankId = bankAccountId
+            var finalBankName = bankName
+            var finalCardId = creditCardId
+            var finalMethod = paymentMethod
+
+            if (!newAccountName.isNullOrBlank()) {
+                when (newAccountTypeChoice) {
+                    "BANK" -> {
+                        val newBank = BankAccountEntity(
+                            bankName = newAccountName.trim(),
+                            accountNumberLast4 = newAccountLast4?.take(4).orEmpty(),
+                            accountType = BankAccountType.SAVINGS,
+                            initialBalance = 0.0
+                        )
+                        finalBankId = repository.addBankAccount(newBank)
+                        finalBankName = newBank.bankName
+                        finalCardId = null
+                    }
+                    "CARD" -> {
+                        val newCard = CreditCardEntity(
+                            cardName = "${newAccountName.trim()} Card",
+                            bankName = newAccountName.trim(),
+                            last4Digits = newAccountLast4?.take(4)?.ifBlank { "0000" } ?: "0000",
+                            creditLimit = newCardLimit.coerceAtLeast(10000.0),
+                            billingCycleDay = 15,
+                            paymentDueDay = 5,
+                            cardGradientStart = 0xFF161E29,
+                            cardGradientEnd = 0xFF1E293B
+                        )
+                        finalCardId = repository.addCreditCard(newCard)
+                        finalBankId = null
+                        finalBankName = null
+                        finalMethod = PaymentMethod.CREDIT_CARD
+                    }
+                }
+            }
+
             val entity = TransactionEntity(
                 title = title,
                 amount = amount,
                 type = type,
                 category = category,
-                paymentMethod = paymentMethod,
-                creditCardId = creditCardId,
-                bankAccountId = bankAccountId,
-                bankName = bankName,
+                paymentMethod = finalMethod,
+                creditCardId = finalCardId,
+                bankAccountId = finalBankId,
+                bankName = finalBankName,
                 dateMillis = dateMillis,
                 note = note,
                 smsHash = smsHash
             )
             repository.addTransaction(entity)
+
+            if (appContext != null && type == TransactionType.EXPENSE) {
+                evaluateAndNotifyBudgets(appContext)
+            }
         }
     }
 
-    fun updateTransaction(transaction: TransactionEntity) {
+    fun updateTransaction(transaction: TransactionEntity, appContext: Context? = null) {
         viewModelScope.launch(safeHandler) {
             repository.updateTransaction(transaction)
+            if (appContext != null && transaction.type == TransactionType.EXPENSE) {
+                evaluateAndNotifyBudgets(appContext)
+            }
+        }
+    }
+
+    fun addBudget(category: Category?, monthlyLimit: Double, alertThresholdPercent: Int = 80, appContext: Context? = null) {
+        viewModelScope.launch(safeHandler) {
+            repository.addBudget(
+                BudgetEntity(
+                    categoryName = category?.name ?: BudgetEntity.OVERALL_KEY,
+                    monthlyLimit = monthlyLimit,
+                    alertThresholdPercent = alertThresholdPercent.coerceIn(50, 99)
+                )
+            )
+            if (appContext != null) {
+                evaluateAndNotifyBudgets(appContext)
+            }
+        }
+    }
+
+    fun deleteBudget(budget: BudgetEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.deleteBudget(budget)
+        }
+    }
+
+    private suspend fun evaluateAndNotifyBudgets(context: Context) {
+        val budgets = repository.getActiveBudgetsSnapshot()
+        if (budgets.isEmpty()) return
+        val currentTx = allTransactions.value
+        val notified = BudgetAlertHelper.checkAndNotifyIfNeeded(context, budgets, currentTx)
+        notified.forEach { (budget, tierKey) ->
+            repository.updateBudget(budget.copy(lastNotifiedKey = tierKey))
         }
     }
 
@@ -511,10 +617,14 @@ class MainViewModel(
         paymentMethod: PaymentMethod = item.defaultPaymentMethod,
         bankAccountId: Long? = item.linkedBankAccountId,
         bankName: String? = null,
-        creditCardId: Long? = item.linkedCreditCardId
+        creditCardId: Long? = item.linkedCreditCardId,
+        appContext: Context? = null
     ) {
         viewModelScope.launch(safeHandler) {
             repository.markRecurringPaid(item, paymentMethod, bankAccountId, bankName, creditCardId)
+            if (appContext != null && !item.recurringType.isCredit) {
+                evaluateAndNotifyBudgets(appContext)
+            }
         }
     }
 
@@ -570,7 +680,8 @@ class MainViewModel(
             bankAccounts = allBankAccounts.value,
             creditCards = allCreditCards.value,
             recurringItems = allRecurringItems.value,
-            borrowedItems = allBorrowedItems.value
+            borrowedItems = allBorrowedItems.value,
+            budgets = allBudgets.value
         )
         if (file != null) {
             val launched = GoogleAuthDriveHelper.launchGoogleDriveBackup(context, file)
@@ -592,7 +703,8 @@ class MainViewModel(
                     bankAccounts = allBankAccounts.value,
                     creditCards = allCreditCards.value,
                     recurringItems = allRecurringItems.value,
-                    borrowedItems = allBorrowedItems.value
+                    borrowedItems = allBorrowedItems.value,
+                    budgets = allBudgets.value
                 )
             }
             if (ok) {
@@ -626,7 +738,8 @@ class MainViewModel(
                     bankAccounts = snapshot.bankAccounts,
                     creditCards = snapshot.creditCards,
                     recurringItems = snapshot.recurringItems,
-                    borrowedItems = snapshot.borrowedItems
+                    borrowedItems = snapshot.borrowedItems,
+                    budgets = snapshot.budgets
                 )
                 onComplete(true)
             } catch (e: Exception) {

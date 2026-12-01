@@ -247,7 +247,7 @@ fun AddBorrowedSheet(
                         onClick = { daysUntilDue = days },
                         label = { Text("$label ($dateFormatted)") },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF38BDF8),
+                            selectedContainerColor = PrimaryNeon,
                             selectedLabelColor = Color.White
                         )
                     )
