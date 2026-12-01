@@ -14,6 +14,7 @@ object BiometricAuthHelper {
     private const val PREFS_NAME = "money_tracker_security_prefs"
     private const val KEY_LOCK_ENABLED = "thumb_lock_enabled"
     private const val KEY_LOCK_ON_BACKGROUND = "lock_on_background"
+    private const val KEY_MASK_BALANCES = "mask_balances_enabled"
     private const val KEY_CUSTOM_PIN = "custom_backup_pin"
 
     fun isAppLockEnabled(context: Context): Boolean {
@@ -25,6 +26,18 @@ object BiometricAuthHelper {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LOCK_ENABLED, enabled)
+            .apply()
+    }
+
+    fun isMaskBalancesEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MASK_BALANCES, true)
+    }
+
+    fun setMaskBalancesEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MASK_BALANCES, enabled)
             .apply()
     }
 

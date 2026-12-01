@@ -40,6 +40,16 @@ class RecurringReminderWorker(
                     showNotification(context, item.id.toInt(), item.title, item.amount, item.defaultPaymentMethod.displayName)
                 }
             }
+
+            // Also check active budgets for threshold alerts
+            val budgets = app.repository.getActiveBudgetsSnapshot()
+            if (budgets.isNotEmpty()) {
+                val allTx = app.repository.allTransactions.first()
+                val notified = BudgetAlertHelper.checkAndNotifyIfNeeded(context, budgets, allTx)
+                notified.forEach { (budget, key) ->
+                    app.repository.updateBudget(budget.copy(lastNotifiedKey = key))
+                }
+            }
             Result.success()
         } catch (e: Exception) {
             e.printStackTrace()

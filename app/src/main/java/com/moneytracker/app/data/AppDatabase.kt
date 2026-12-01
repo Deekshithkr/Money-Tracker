@@ -9,6 +9,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BorrowedItemEntity
+import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
@@ -22,9 +23,10 @@ import kotlinx.coroutines.CoroutineScope
         RecurringItemEntity::class,
         BorrowedItemEntity::class,
         BankAccountEntity::class,
-        ProcessedSmsEntity::class
+        ProcessedSmsEntity::class,
+        BudgetEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -35,6 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun borrowedDao(): BorrowedDao
     abstract fun bankAccountDao(): BankAccountDao
     abstract fun processedSmsDao(): ProcessedSmsDao
+    abstract fun budgetDao(): BudgetDao
 
     suspend fun clearAllData() {
         transactionDao().deleteAll()
@@ -43,6 +46,7 @@ abstract class AppDatabase : RoomDatabase() {
         borrowedDao().deleteAll()
         bankAccountDao().deleteAll()
         processedSmsDao().deleteAll()
+        budgetDao().deleteAll()
     }
 
     companion object {
@@ -78,6 +82,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS budgets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        monthlyLimit REAL NOT NULL,
+                        alertThresholdPercent INTEGER NOT NULL,
+                        lastNotifiedKey TEXT,
+                        isActive INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -85,7 +106,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "money_tracker_database"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

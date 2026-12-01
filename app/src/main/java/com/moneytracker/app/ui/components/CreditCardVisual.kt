@@ -3,6 +3,7 @@ package com.moneytracker.app.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.ui.theme.BorderDark
+import com.moneytracker.app.ui.theme.ExpenseRed
+import com.moneytracker.app.ui.theme.IncomeGreen
+import com.moneytracker.app.ui.theme.WarningAmber
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -44,6 +49,8 @@ fun CreditCardVisual(
     card: CreditCardEntity,
     currentSpend: Double,
     outstandingBalance: Double = currentSpend,
+    isBalanceRevealed: Boolean = true,
+    onRequestReveal: () -> Unit = {},
     onPayClick: (CreditCardEntity) -> Unit,
     onDeleteClick: ((CreditCardEntity) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -57,28 +64,27 @@ fun CreditCardVisual(
 
     val utilizationPercent = (utilization * 100).toInt()
     val utilizationColor = when {
-        utilizationPercent < 30 -> Color(0xFF10B981) // Green / Safe
-        utilizationPercent < 60 -> Color(0xFFF59E0B) // Amber
-        else -> Color(0xFFF43F5E) // Red / Alert
+        utilizationPercent < 30 -> IncomeGreen
+        utilizationPercent < 60 -> WarningAmber
+        else -> ExpenseRed
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(card.cardGradientStart),
-                        Color(card.cardGradientEnd)
+                        Color(0xFF151D29),
+                        Color(0xFF1D2838)
                     )
                 )
             )
-            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
-            .padding(20.dp)
+            .border(1.dp, BorderDark, RoundedCornerShape(20.dp))
+            .padding(18.dp)
     ) {
         Column {
-            // Header: Bank & Network
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -87,7 +93,7 @@ fun CreditCardVisual(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = card.bankName.uppercase(),
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = Color(0xFF94A3B8),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 1.sp
@@ -95,7 +101,7 @@ fun CreditCardVisual(
                     Text(
                         text = card.cardName,
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -103,14 +109,14 @@ fun CreditCardVisual(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         modifier = Modifier
-                            .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                            .background(Color(0xFF232D3B), RoundedCornerShape(8.dp))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = card.network,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
                     }
@@ -120,7 +126,7 @@ fun CreditCardVisual(
                             Icon(
                                 imageVector = Icons.Default.Delete,
                                 contentDescription = "Delete Card",
-                                tint = Color.White.copy(alpha = 0.8f),
+                                tint = Color(0xFF94A3B8),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -130,24 +136,20 @@ fun CreditCardVisual(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Chip and Card Number
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp, 26.dp)
-                        .background(Color(0xFFE5B54F), RoundedCornerShape(5.dp))
-                        .border(1.dp, Color(0xFFB8860B), RoundedCornerShape(5.dp))
+                        .size(32.dp, 22.dp)
+                        .background(Color(0xFFD4AF37).copy(alpha = 0.85f), RoundedCornerShape(4.dp))
                 )
-
-                Spacer(modifier = Modifier.width(16.dp))
-
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = "••••  ••••  ••••  ${card.last4Digits}",
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 17.sp,
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 15.sp,
                     fontFamily = FontFamily.Monospace,
                     letterSpacing = 2.sp,
                     fontWeight = FontWeight.Medium
@@ -156,23 +158,28 @@ fun CreditCardVisual(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Spend & Limit Gauge
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Column {
+                    Column(
+                        modifier = if (!isBalanceRevealed) Modifier.clickable { onRequestReveal() } else Modifier
+                    ) {
                         Text(
                             text = "Period Spend / Unpaid Due",
-                            color = Color.White.copy(alpha = 0.7f),
+                            color = Color(0xFF94A3B8),
                             fontSize = 11.sp
                         )
                         Text(
-                            text = "$currencySymbol${formatter.format(currentSpend.toLong())} / $currencySymbol${formatter.format(outstandingBalance.toLong())}",
+                            text = if (isBalanceRevealed) {
+                                "$currencySymbol${formatter.format(currentSpend.toLong())} / $currencySymbol${formatter.format(outstandingBalance.toLong())}"
+                            } else {
+                                "$currencySymbol•••••• / $currencySymbol••••••"
+                            },
                             color = Color.White,
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -185,9 +192,13 @@ fun CreditCardVisual(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Limit: $currencySymbol${formatter.format(card.creditLimit.toLong())}",
-                            color = Color.White.copy(alpha = 0.7f),
-                            fontSize = 12.sp
+                            text = if (isBalanceRevealed) {
+                                "Limit: $currencySymbol${formatter.format(card.creditLimit.toLong())}"
+                            } else {
+                                "Limit: $currencySymbol••••••"
+                            },
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
                         )
                     }
                 }
@@ -198,34 +209,33 @@ fun CreditCardVisual(
                     progress = { animatedUtilization },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .height(5.dp)
                         .clip(CircleShape),
                     color = utilizationColor,
-                    trackColor = Color.White.copy(alpha = 0.2f)
+                    trackColor = Color(0xFF232D3B)
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Footer: Due Date & Settle Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Statement on ${card.billingCycleDay}th • Due ${card.paymentDueDay}th",
-                    color = Color.White.copy(alpha = 0.8f),
+                    text = "Statement ${card.billingCycleDay}th • Due ${card.paymentDueDay}th",
+                    color = Color(0xFF94A3B8),
                     fontSize = 11.sp
                 )
 
                 ElevatedButton(
                     onClick = { onPayClick(card) },
                     colors = ButtonDefaults.elevatedButtonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF0F172A)
+                        containerColor = IncomeGreen,
+                        contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
                         text = "Pay / Settle",

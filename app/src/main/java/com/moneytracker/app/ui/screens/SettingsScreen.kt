@@ -3,7 +3,10 @@ package com.moneytracker.app.ui.screens
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.AccountBalance
@@ -40,15 +42,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -72,13 +71,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.moneytracker.app.model.BankAccountType
 import com.moneytracker.app.notification.RecurringReminderWorker
 import com.moneytracker.app.security.BiometricAuthHelper
 import com.moneytracker.app.sync.GoogleAuthDriveHelper
 import com.moneytracker.app.sync.UserProfile
 import com.moneytracker.app.ui.BankCashFlow
 import com.moneytracker.app.ui.MainViewModel
+import com.moneytracker.app.ui.components.AddAccountDialog
+import com.moneytracker.app.ui.theme.BorderDark
+import com.moneytracker.app.ui.theme.ExpenseRed
+import com.moneytracker.app.ui.theme.IncomeGreen
+import com.moneytracker.app.ui.theme.PrimaryNeon
+import com.moneytracker.app.ui.theme.SurfaceDark
+import com.moneytracker.app.ui.theme.SurfaceElevated
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,19 +92,24 @@ import java.util.Locale
 fun SettingsScreen(
     viewModel: MainViewModel,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    isBalanceRevealed: Boolean = true,
+    onRequestRevealBalance: () -> Unit = {},
+    onNavigateToAccounts: () -> Unit = {},
+    onMaskSettingChanged: (Boolean) -> Unit = {},
     onBeforeExternalActivity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val dashboardState by viewModel.dashboardState.collectAsState()
     val userProfile by viewModel.userProfile.collectAsState()
 
-    var showAddBankDialog by remember { mutableStateOf(false) }
+    var showAddAccountDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var reminderNotificationEnabled by remember { mutableStateOf(true) }
     var appLockEnabled by remember { mutableStateOf(BiometricAuthHelper.isAppLockEnabled(context)) }
     var lockOnBackgroundEnabled by remember { mutableStateOf(BiometricAuthHelper.isLockOnBackgroundEnabled(context)) }
+    var maskBalancesEnabled by remember { mutableStateOf(BiometricAuthHelper.isMaskBalancesEnabled(context)) }
     var hasCustomPin by remember { mutableStateOf(BiometricAuthHelper.getCustomPin(context) != null) }
     var statusFeedbackMessage by remember { mutableStateOf<String?>(null) }
 
@@ -154,7 +164,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF090D16))
+            .background(SurfaceDark)
             .padding(contentPadding)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -170,7 +180,7 @@ fun SettingsScreen(
                     Text(
                         text = "Preferences, Security & Backup",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF10B981)
+                        color = PrimaryNeon
                     )
                     Text(
                         text = "Settings",
@@ -184,30 +194,30 @@ fun SettingsScreen(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF151F32))
+                        .background(SurfaceElevated)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Help,
                         contentDescription = "Help & FAQ",
-                        tint = Color(0xFF38BDF8)
+                        tint = PrimaryNeon
                     )
                 }
             }
         }
 
         // -------------------------------------------------------------
-        // 1. Thumb / Biometric Security Card (Requirement #7)
+        // 1. Thumb / Biometric Security Card
         // -------------------------------------------------------------
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
+                colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+                border = BorderStroke(1.dp, BorderDark)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        text = "SECURITY & THUMB LOCK",
+                        text = "SECURITY & BALANCE PRIVACY",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF9CA3AF),
@@ -225,13 +235,13 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF064E3B)),
+                                    .background(PrimaryNeon.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Fingerprint,
                                     contentDescription = null,
-                                    tint = Color(0xFF34D399),
+                                    tint = PrimaryNeon,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -257,8 +267,42 @@ fun SettingsScreen(
                                 BiometricAuthHelper.setAppLockEnabled(context, it)
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF10B981),
-                                checkedTrackColor = Color(0xFF064E3B)
+                                checkedThumbColor = PrimaryNeon,
+                                checkedTrackColor = PrimaryNeon.copy(alpha = 0.28f)
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mask Balances Until Thumb / PIN",
+                                color = Color.White,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Keep balances hidden as ₹•••••• until verified",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = maskBalancesEnabled,
+                            onCheckedChange = {
+                                maskBalancesEnabled = it
+                                BiometricAuthHelper.setMaskBalancesEnabled(context, it)
+                                onMaskSettingChanged(it)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = PrimaryNeon,
+                                checkedTrackColor = PrimaryNeon.copy(alpha = 0.28f)
                             )
                         )
                     }
@@ -290,24 +334,25 @@ fun SettingsScreen(
                                     BiometricAuthHelper.setLockOnBackgroundEnabled(context, it)
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF10B981),
-                                    checkedTrackColor = Color(0xFF064E3B)
+                                    checkedThumbColor = PrimaryNeon,
+                                    checkedTrackColor = PrimaryNeon.copy(alpha = 0.28f)
                                 )
                             )
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { showSetPinDialog = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(
-                                text = if (hasCustomPin) "Change / Remove 4-Digit Backup PIN" else "Set 4-Digit Backup PIN (Optional)",
-                                fontSize = 12.sp,
-                                color = Color(0xFFA5B4FC)
-                            )
-                        }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { showSetPinDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (hasCustomPin) "Change / Remove 4-Digit Privacy PIN" else "Set 4-Digit Privacy / Backup PIN",
+                            fontSize = 12.sp,
+                            color = PrimaryNeon,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -405,7 +450,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
                         ) {
                             Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -419,7 +464,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF1E293B))
+                            .background(SurfaceDark)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -427,13 +472,13 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF1D4ED8)),
+                                .background(PrimaryNeon.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CloudDone,
                                 contentDescription = "Google Drive",
-                                tint = Color(0xFF60A5FA),
+                                tint = PrimaryNeon,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -474,11 +519,11 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark)
                         ) {
-                            Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.FileUpload, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Share to Drive", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Share to Drive", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
 
                         Button(
@@ -489,7 +534,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
                         ) {
                             Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -507,9 +552,9 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Default.FileDownload, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.FileDownload, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Restore from Google Drive Backup (.json)", fontSize = 12.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
+                        Text("Restore from Google Drive Backup (.json)", fontSize = 12.sp, color = PrimaryNeon, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -564,14 +609,14 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // 4. Bank Accounts & Cash Flow Management
+        // 4. Bank Accounts & Cash Flow Management (Unified with Accounts)
         // -------------------------------------------------------------
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
+                colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+                border = BorderStroke(1.dp, BorderDark)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(
@@ -579,32 +624,41 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "BANK ACCOUNTS & CASH FLOW",
+                                text = "ACCOUNTS & BANK CASH FLOW",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF9CA3AF),
                                 letterSpacing = 1.sp
                             )
                             Text(
-                                text = "${dashboardState.bankAccounts.size} banks connected",
-                                color = Color(0xFF10B981),
+                                text = "${dashboardState.bankAccounts.size} banks • ${dashboardState.creditCards.size} cards",
+                                color = PrimaryNeon,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
                         }
                         Button(
-                            onClick = { showAddBankDialog = true },
+                            onClick = { showAddAccountDialog = true },
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add Bank", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Add Account", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Open Unified Accounts Hub →",
+                        color = PrimaryNeon,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onNavigateToAccounts() }
+                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -613,7 +667,8 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF1E293B))
+                                .background(SurfaceDark)
+                                .border(1.dp, BorderDark, RoundedCornerShape(12.dp))
                                 .padding(16.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -626,8 +681,8 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Add your bank accounts to see inflows, outflows, and real-time balances per bank.",
-                                    color = Color(0xFF94A3AF),
+                                    text = "Add your bank accounts or credit cards to track inflows, outflows, and utilization.",
+                                    color = Color(0xFF94A3B8),
                                     fontSize = 12.sp,
                                     textAlign = TextAlign.Center
                                 )
@@ -637,6 +692,8 @@ fun SettingsScreen(
                         dashboardState.bankCashFlows.forEach { flow ->
                             BankCashFlowCard(
                                 flow = flow,
+                                isBalanceRevealed = isBalanceRevealed,
+                                onRequestRevealBalance = onRequestRevealBalance,
                                 onDelete = { viewModel.deleteBankAccount(flow.bank) }
                             )
                             Spacer(modifier = Modifier.height(10.dp))
@@ -653,8 +710,8 @@ fun SettingsScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
+                colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+                border = BorderStroke(1.dp, BorderDark)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
@@ -676,26 +733,26 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF312E81)),
+                                    .background(PrimaryNeon.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.NotificationsActive,
                                     contentDescription = null,
-                                    tint = Color(0xFFA5B4FC),
+                                    tint = PrimaryNeon,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "1 Day Before Due Reminder",
+                                    text = "Bill & Budget Alerts",
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                                 Text(
-                                    text = "Alerts 24 hours prior to recurring bills & EMIs",
+                                    text = "Alerts 24h before bills and when budgets near limit",
                                     color = Color(0xFF94A3B8),
                                     fontSize = 11.sp
                                 )
@@ -710,8 +767,8 @@ fun SettingsScreen(
                                 }
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF10B981),
-                                checkedTrackColor = Color(0xFF064E3B)
+                                checkedThumbColor = PrimaryNeon,
+                                checkedTrackColor = PrimaryNeon.copy(alpha = 0.28f)
                             )
                         )
                     }
@@ -728,7 +785,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("Trigger Test Bill Notification", fontSize = 13.sp, color = Color(0xFFA5B4FC))
+                        Text("Trigger Test Bill Notification", fontSize = 13.sp, color = PrimaryNeon)
                     }
                 }
             }
@@ -797,7 +854,7 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Money Tracker v1.4.0 (Build 5)",
+                    text = "Money Tracker v1.5.0 (Build 6)",
                     color = Color(0xFF6B7280),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
@@ -879,13 +936,23 @@ fun SettingsScreen(
         )
     }
 
-    // Add Bank Account Dialog
-    if (showAddBankDialog) {
-        AddBankDialog(
-            onDismiss = { showAddBankDialog = false },
-            onSave = { name, holder, last4, type, balance, color ->
-                viewModel.addBankAccount(name, holder, last4, type, balance, color)
-                showAddBankDialog = false
+    // Unified Add Account (Bank or Credit Card) Dialog
+    if (showAddAccountDialog) {
+        AddAccountDialog(
+            initialMode = 0,
+            onDismiss = { showAddAccountDialog = false },
+            onSaveBank = { name, last4, type, balance ->
+                viewModel.addBankAccount(
+                    bankName = name,
+                    accountNumberLast4 = last4,
+                    accountType = type,
+                    initialBalance = balance
+                )
+                showAddAccountDialog = false
+            },
+            onSaveCard = { card ->
+                viewModel.addCreditCard(card)
+                showAddAccountDialog = false
             }
         )
     }
@@ -950,19 +1017,19 @@ fun SettingsScreen(
 @Composable
 fun BankCashFlowCard(
     flow: BankCashFlow,
+    isBalanceRevealed: Boolean = true,
+    onRequestRevealBalance: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val bank = flow.bank
-    val parsedColor = remember(bank.colorHex) {
-        runCatching { Color(android.graphics.Color.parseColor(bank.colorHex.ifBlank { "#10B981" })) }
-            .getOrDefault(Color(0xFF10B981))
-    }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { if (!isBalanceRevealed) onRequestRevealBalance() },
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF334155))
+        colors = CardDefaults.cardColors(containerColor = SurfaceDark),
+        border = BorderStroke(1.dp, BorderDark)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -975,13 +1042,13 @@ fun BankCashFlowCard(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0F172A)),
+                            .background(SurfaceElevated),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.AccountBalance,
                             contentDescription = null,
-                            tint = parsedColor,
+                            tint = PrimaryNeon,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1004,14 +1071,14 @@ fun BankCashFlowCard(
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete Bank",
-                        tint = Color(0xFFEF4444),
+                        tint = ExpenseRed,
                         modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = Color(0xFF334155), thickness = 0.5.dp)
+            HorizontalDivider(color = BorderDark, thickness = 0.5.dp)
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
@@ -1020,167 +1087,45 @@ fun BankCashFlowCard(
             ) {
                 Column {
                     Text("Period Inflow", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                    Text("+₹%,.0f".format(flow.totalInflow), color = Color(0xFF10B981), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        if (isBalanceRevealed) "+₹%,.0f".format(flow.totalInflow) else "+₹••••",
+                        color = IncomeGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
                 }
                 Column {
                     Text("Period Outflow", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                    Text("-₹%,.0f".format(flow.totalOutflow), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        if (isBalanceRevealed) "-₹%,.0f".format(flow.totalOutflow) else "-₹••••",
+                        color = ExpenseRed,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
                 }
                 Column {
                     Text("Period Net", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                    val netColor = if (flow.netCashFlow >= 0) Color(0xFF34D399) else Color(0xFFF87171)
+                    val netColor = if (flow.netCashFlow >= 0) IncomeGreen else ExpenseRed
                     val sign = if (flow.netCashFlow >= 0) "+" else ""
-                    Text("$sign₹%,.0f".format(flow.netCashFlow), color = netColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        if (isBalanceRevealed) "$sign₹%,.0f".format(flow.netCashFlow) else "₹••••",
+                        color = netColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
                 }
                 Column {
                     Text("Current Bal", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                    Text("₹%,.0f".format(flow.currentBalance), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        if (isBalanceRevealed) "₹%,.0f".format(flow.currentBalance) else "₹••••••",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }
     }
-}
-
-@Composable
-fun AddBankDialog(
-    onDismiss: () -> Unit,
-    onSave: (name: String, holder: String, last4: String, type: BankAccountType, balance: Double, color: String) -> Unit
-) {
-    var bankName by remember { mutableStateOf("") }
-    val accountHolder by remember { mutableStateOf("") }
-    var last4Digits by remember { mutableStateOf("") }
-    var initialBalance by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(BankAccountType.SAVINGS) }
-    val selectedColor by remember { mutableStateOf("#10B981") }
-    var errorMessage by remember { mutableStateOf("") }
-
-    val presetBanks = listOf("HDFC Bank", "State Bank of India", "ICICI Bank", "Axis Bank", "Kotak Mahindra", "Punjab National Bank")
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1E293B),
-        title = {
-            Text("Add Bank Account", color = Color.White, fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("Select popular bank or enter custom:", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    presetBanks.take(3).forEach { preset ->
-                        FilterChip(
-                            selected = bankName == preset,
-                            onClick = { bankName = preset; errorMessage = "" },
-                            label = { Text(preset.take(8), fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF10B981),
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = bankName,
-                    onValueChange = { bankName = it; errorMessage = "" },
-                    label = { Text("Bank Name *") },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF10B981),
-                        unfocusedBorderColor = Color(0xFF475569)
-                    ),
-                    singleLine = true
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = last4Digits,
-                        onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) last4Digits = it },
-                        label = { Text("Last 4 Digits") },
-                        modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF10B981),
-                            unfocusedBorderColor = Color(0xFF475569)
-                        ),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = initialBalance,
-                        onValueChange = { initialBalance = it },
-                        label = { Text("Opening Bal (₹) *") },
-                        modifier = Modifier.weight(1.2f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF10B981),
-                            unfocusedBorderColor = Color(0xFF475569)
-                        ),
-                        singleLine = true
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Account Type:", color = Color(0xFF94A3B8), fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BankAccountType.values().forEach { type ->
-                        FilterChip(
-                            selected = selectedType == type,
-                            onClick = { selectedType = type },
-                            label = { Text(type.displayName.take(7), fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF10B981),
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
-
-                if (errorMessage.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(errorMessage, color = Color(0xFFEF4444), fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (bankName.isBlank()) {
-                        errorMessage = "Please enter Bank Name"
-                        return@Button
-                    }
-                    val bal = initialBalance.replace(",", "").trim().toDoubleOrNull() ?: 0.0
-                    onSave(bankName.trim(), accountHolder, last4Digits, selectedType, bal, selectedColor)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
-            ) {
-                Text("Save Bank Account")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF94A3B8))
-            }
-        }
-    )
 }
 
 @Composable
@@ -1235,7 +1180,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
 @Composable
 fun HelpSectionItem(title: String, body: String) {
     Column(modifier = Modifier.padding(bottom = 12.dp)) {
-        Text(title, color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(title, color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Spacer(modifier = Modifier.height(2.dp))
         Text(body, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 16.sp)
     }

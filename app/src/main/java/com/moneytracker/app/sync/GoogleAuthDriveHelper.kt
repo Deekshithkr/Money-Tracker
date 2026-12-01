@@ -12,6 +12,7 @@ import com.google.android.gms.common.api.Scope
 import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BankAccountType
 import com.moneytracker.app.model.BorrowedItemEntity
+import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
@@ -43,7 +44,8 @@ data class UserDataSnapshot(
     val bankAccounts: List<BankAccountEntity> = emptyList(),
     val creditCards: List<CreditCardEntity> = emptyList(),
     val recurringItems: List<RecurringItemEntity> = emptyList(),
-    val borrowedItems: List<BorrowedItemEntity> = emptyList()
+    val borrowedItems: List<BorrowedItemEntity> = emptyList(),
+    val budgets: List<BudgetEntity> = emptyList()
 )
 
 object GoogleAuthDriveHelper {
@@ -130,13 +132,14 @@ object GoogleAuthDriveHelper {
         bankAccounts: List<BankAccountEntity>,
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>
+        borrowedItems: List<BorrowedItemEntity>,
+        budgets: List<BudgetEntity> = emptyList()
     ): String {
         val root = JSONObject()
         val now = System.currentTimeMillis()
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(now))
 
-        root.put("version", 4)
+        root.put("version", 5)
         root.put("app", "MoneyTracker")
         root.put("backupDate", dateStr)
         root.put("timestamp", now)
@@ -240,6 +243,19 @@ object GoogleAuthDriveHelper {
             borrowedArr.put(obj)
         }
         root.put("borrowedItems", borrowedArr)
+
+        // Budgets
+        val budgetArr = JSONArray()
+        budgets.forEach { b ->
+            val obj = JSONObject()
+            obj.put("categoryName", b.categoryName)
+            obj.put("monthlyLimit", b.monthlyLimit)
+            obj.put("alertThresholdPercent", b.alertThresholdPercent)
+            obj.put("lastNotifiedKey", b.lastNotifiedKey ?: JSONObject.NULL)
+            obj.put("isActive", b.isActive)
+            budgetArr.put(obj)
+        }
+        root.put("budgets", budgetArr)
         return root.toString(2)
     }
 
@@ -250,10 +266,11 @@ object GoogleAuthDriveHelper {
         bankAccounts: List<BankAccountEntity>,
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>
+        borrowedItems: List<BorrowedItemEntity>,
+        budgets: List<BudgetEntity> = emptyList()
     ): Boolean {
         return try {
-            val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems)
+            val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems, budgets)
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -272,10 +289,11 @@ object GoogleAuthDriveHelper {
         bankAccounts: List<BankAccountEntity>,
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>
+        borrowedItems: List<BorrowedItemEntity>,
+        budgets: List<BudgetEntity> = emptyList()
     ): File? {
         val now = System.currentTimeMillis()
-        val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems)
+        val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems, budgets)
         val timestampStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date(now))
         val file = File(context.cacheDir, "MoneyTracker_Backup_$timestampStr.json")
         return try {
@@ -409,7 +427,24 @@ object GoogleAuthDriveHelper {
                 }
             }
 
-            UserDataSnapshot(txList, bankList, cardList, recList, borrowedList)
+            val budgetList = mutableListOf<BudgetEntity>()
+            val budgetArr = root.optJSONArray("budgets")
+            if (budgetArr != null) {
+                for (i in 0 until budgetArr.length()) {
+                    val obj = budgetArr.getJSONObject(i)
+                    budgetList.add(
+                        BudgetEntity(
+                            categoryName = obj.optString("categoryName", BudgetEntity.OVERALL_KEY),
+                            monthlyLimit = obj.optDouble("monthlyLimit", 0.0),
+                            alertThresholdPercent = obj.optInt("alertThresholdPercent", 80),
+                            lastNotifiedKey = if (obj.has("lastNotifiedKey") && !obj.isNull("lastNotifiedKey")) obj.optString("lastNotifiedKey") else null,
+                            isActive = obj.optBoolean("isActive", true)
+                        )
+                    )
+                }
+            }
+
+            UserDataSnapshot(txList, bankList, cardList, recList, borrowedList, budgetList)
         } catch (e: Exception) {
             e.printStackTrace()
             null

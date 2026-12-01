@@ -23,7 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -35,8 +37,11 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import com.moneytracker.app.model.BankAccountEntity
+import com.moneytracker.app.notification.BudgetStatusState
 import com.moneytracker.app.ui.components.DateFilterBar
 import com.moneytracker.app.util.RecurringPaymentState
 import com.moneytracker.app.util.RecurringScheduleHelper
@@ -92,6 +97,10 @@ fun DashboardScreen(
     onNavigateToCards: () -> Unit,
     onNavigateToRecurring: () -> Unit,
     onNavigateToMessages: () -> Unit = {},
+    onNavigateToBudgets: () -> Unit = {},
+    onNavigateToHistory: () -> Unit = {},
+    isBalanceRevealed: Boolean = true,
+    onToggleRevealBalance: () -> Unit = {},
     onQuickAddExpense: () -> Unit,
     onQuickAddIncome: () -> Unit,
     onAddBorrowed: () -> Unit = {},
@@ -111,6 +120,10 @@ fun DashboardScreen(
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
     val dueDateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+
+    fun maskableAmount(amount: Double): String {
+        return if (isBalanceRevealed) "$currencySymbol${formatter.format(amount.toLong())}" else "$currencySymbol••••••"
+    }
 
     var receivingItem by remember { mutableStateOf<BorrowedItemEntity?>(null) }
     var receiveAmountInput by remember { mutableStateOf("") }
@@ -161,6 +174,21 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = onNavigateToHistory,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(SurfaceElevated, CircleShape)
+                            .border(1.dp, BorderDark, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                            contentDescription = "History",
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
                     Box {
                         IconButton(
                             onClick = onNavigateToMessages,
@@ -172,7 +200,7 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Default.MarkEmailUnread,
                                 contentDescription = "New Messages",
-                                tint = Color(0xFF38BDF8),
+                                tint = PrimaryNeon,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -204,7 +232,7 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.FileDownload,
                             contentDescription = "Export to Excel",
-                            tint = Color(0xFF34D399),
+                            tint = IncomeGreen,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -227,7 +255,7 @@ fun DashboardScreen(
             }
         }
 
-        // Net Balance Master Card (With Bank Breakdown Pills)
+        // Net Balance Master Card (Clean Slate + Emerald Accent with Privacy Masking)
         item {
             Box(
                 modifier = Modifier
@@ -235,15 +263,19 @@ fun DashboardScreen(
                     .padding(horizontal = 20.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(
-                        Brush.linearGradient(
+                        Brush.verticalGradient(
                             colors = if (activeBank != null) {
-                                listOf(Color(0xFF0F2E25), Color(0xFF134E3B), Color(0xFF047857))
+                                listOf(Color(0xFF0E201C), Color(0xFF132A24))
                             } else {
-                                listOf(Color(0xFF1E1B4B), Color(0xFF312E81), Color(0xFF4338CA))
+                                listOf(Color(0xFF131A24), SurfaceElevated)
                             }
                         )
                     )
-                    .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
+                    .border(
+                        1.dp,
+                        if (activeBank != null) PrimaryNeon.copy(alpha = 0.55f) else BorderDark,
+                        RoundedCornerShape(24.dp)
+                    )
                     .padding(20.dp)
             ) {
                 Column {
@@ -254,27 +286,56 @@ fun DashboardScreen(
                     ) {
                         Text(
                             text = if (activeBank != null) "NET BALANCE (${activeBank.bankName.uppercase()})" else "NET DISPOSABLE BALANCE",
-                            color = Color.White.copy(alpha = 0.8f),
+                            color = Color(0xFF94A3B8),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
 
-                        if (activeBank != null) {
-                            Text(
-                                text = "All Banks: $currencySymbol${formatter.format(state.combinedBalance.toLong())}",
-                                color = Color(0xFFA7F3D0),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else {
-                            Box(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (activeBank != null) {
+                                Text(
+                                    text = "All: ${maskableAmount(state.combinedBalance)}",
+                                    color = PrimaryNeon,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PrimaryNeon.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text("COMBINED", color = PrimaryNeon, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.15f))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, BorderDark, RoundedCornerShape(8.dp))
+                                    .clickable { onToggleRevealBalance() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("COMBINED", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Icon(
+                                    imageVector = if (isBalanceRevealed) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = if (isBalanceRevealed) "Mask balance" else "Reveal balance",
+                                    tint = if (isBalanceRevealed) PrimaryNeon else Color(0xFF94A3B8),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isBalanceRevealed) "Hide" else "Unlock",
+                                    color = if (isBalanceRevealed) PrimaryNeon else Color(0xFFCBD5E1),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
@@ -282,11 +343,24 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "$currencySymbol${formatter.format(state.totalBalance.toLong())}",
+                        text = maskableAmount(state.totalBalance),
                         color = Color.White,
                         fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.clickable {
+                            if (!isBalanceRevealed) onToggleRevealBalance()
+                        }
                     )
+
+                    if (!isBalanceRevealed) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Tap balance or Unlock to verify Thumb / PIN",
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { onToggleRevealBalance() }
+                        )
+                    }
 
                     // Individual Bank Separation Pills
                     if (state.bankCashFlows.isNotEmpty()) {
@@ -297,15 +371,16 @@ fun DashboardScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isSelected) Color(0xFF10B981) else Color.White.copy(alpha = 0.12f))
+                                        .background(if (isSelected) PrimaryNeon else SurfaceDark)
+                                        .border(1.dp, if (isSelected) PrimaryNeon else BorderDark, RoundedCornerShape(12.dp))
                                         .clickable {
                                             onSelectBankFilter(if (isSelected) null else flow.bank.id)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        text = "${flow.bank.bankName}: $currencySymbol${formatter.format(flow.currentBalance.toLong())}",
-                                        color = Color.White,
+                                        text = "${flow.bank.bankName}: ${maskableAmount(flow.currentBalance)}",
+                                        color = if (isSelected) Color.White else Color(0xFFE2E8F0),
                                         fontSize = 11.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -329,7 +404,7 @@ fun DashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .background(IncomeGreen.copy(alpha = 0.2f), CircleShape),
+                                    .background(IncomeGreen.copy(alpha = 0.16f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -340,9 +415,9 @@ fun DashboardScreen(
                                 )
                             }
                             Column {
-                                Text("Income", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+                                Text("Income", color = Color(0xFF94A3B8), fontSize = 11.sp)
                                 Text(
-                                    "$currencySymbol${formatter.format(state.monthlyIncome.toLong())}",
+                                    maskableAmount(state.monthlyIncome),
                                     color = Color.White,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
@@ -358,7 +433,7 @@ fun DashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .background(ExpenseRed.copy(alpha = 0.2f), CircleShape),
+                                    .background(ExpenseRed.copy(alpha = 0.16f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -369,9 +444,9 @@ fun DashboardScreen(
                                 )
                             }
                             Column {
-                                Text("Expenses", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+                                Text("Expenses", color = Color(0xFF94A3B8), fontSize = 11.sp)
                                 Text(
-                                    "$currencySymbol${formatter.format(state.monthlyExpense.toLong())}",
+                                    maskableAmount(state.monthlyExpense),
                                     color = Color.White,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
@@ -397,8 +472,8 @@ fun DashboardScreen(
             )
         }
 
-        // Quick 1-Click New Messages & Overdue Recurring Alert Strip
-        if (state.pendingSmsCount > 0 || state.overdueRecurringCount > 0) {
+        // Quick 1-Click New Messages, Budget Warning & Overdue Recurring Alert Strip
+        if (state.pendingSmsCount > 0 || state.overdueRecurringCount > 0 || state.budgetAlertCount > 0) {
             item {
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(
@@ -412,15 +487,15 @@ fun DashboardScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0F2647))
-                                .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .background(SurfaceElevated)
+                                .border(1.dp, PrimaryNeon.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                 .clickable { onNavigateToMessages() }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.MarkEmailUnread, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.MarkEmailUnread, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = "${state.pendingSmsCount} New Bank Message${if (state.pendingSmsCount > 1) "s" else ""} Ready",
                                     color = Color.White,
@@ -428,7 +503,35 @@ fun DashboardScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Text("Review & Add →", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Review & Add →", color = PrimaryNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (state.budgetAlertCount > 0) {
+                        val hasExceededBudget = state.budgetProgressList.any { it.state == BudgetStatusState.EXCEEDED }
+                        val alertClr = if (hasExceededBudget) ExpenseRed else WarningAmber
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (hasExceededBudget) Color(0xFF281217) else Color(0xFF261D0D))
+                                .border(1.dp, alertClr.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                                .clickable { onNavigateToBudgets() }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = alertClr, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = if (hasExceededBudget) "${state.budgetAlertCount} Budget${if (state.budgetAlertCount > 1) "s" else ""} Almost Complete / Exceeded"
+                                    else "${state.budgetAlertCount} Budget${if (state.budgetAlertCount > 1) "s" else ""} Almost Complete",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text("View Budgets →", color = alertClr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -437,8 +540,8 @@ fun DashboardScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF331117))
-                                .border(1.dp, ExpenseRed.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                .background(Color(0xFF281217))
+                                .border(1.dp, ExpenseRed.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                                 .clickable { onNavigateToRecurring() }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -586,8 +689,8 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         Text(
-                            text = "$currencySymbol${formatter.format(state.monthlyCreditCardSpend.toLong())}",
-                            color = Color(0xFFA5B4FC),
+                            text = maskableAmount(state.monthlyCreditCardSpend),
+                            color = PrimaryNeon,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -615,6 +718,110 @@ fun DashboardScreen(
             }
         }
 
+        // Monthly Budgets Glance Card
+        item {
+            Spacer(modifier = Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(SurfaceElevated)
+                    .border(1.dp, BorderDark, RoundedCornerShape(20.dp))
+                    .clickable { onNavigateToBudgets() }
+                    .padding(16.dp)
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(PrimaryNeon.copy(alpha = 0.2f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountBalanceWallet,
+                                    contentDescription = "Budgets",
+                                    tint = PrimaryNeon,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Monthly Budgets",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (state.budgetProgressList.isEmpty()) {
+                                        "Set monthly or category spending alerts"
+                                    } else {
+                                        "${state.budgetProgressList.size} budget${if (state.budgetProgressList.size > 1) "s" else ""} active"
+                                    },
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = if (state.budgetProgressList.isEmpty()) "Set Limit →" else "Manage →",
+                            color = PrimaryNeon,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    val topBudget = state.budgetProgressList.maxByOrNull { it.percentUsed }
+                    if (topBudget != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val barColor = when (topBudget.state) {
+                            BudgetStatusState.EXCEEDED -> ExpenseRed
+                            BudgetStatusState.ALMOST_COMPLETE -> WarningAmber
+                            BudgetStatusState.SAFE -> PrimaryNeon
+                        }
+                        val label = topBudget.budget.displayName
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$label (${topBudget.percentUsed}%)",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${maskableAmount(topBudget.spentAmount)} / ${maskableAmount(topBudget.budget.monthlyLimit)}",
+                                color = barColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (topBudget.percentUsed / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = barColor,
+                            trackColor = BorderDark
+                        )
+                    }
+                }
+            }
+        }
+
         // Bank Accounts & Cash Flow Section
         item {
             Spacer(modifier = Modifier.height(18.dp))
@@ -637,13 +844,13 @@ fun DashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .background(Color(0xFF047857), CircleShape),
+                                    .background(PrimaryNeon.copy(alpha = 0.2f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.AccountBalance,
                                     contentDescription = "Banks",
-                                    tint = Color(0xFF34D399),
+                                    tint = PrimaryNeon,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -663,9 +870,9 @@ fun DashboardScreen(
                             }
                         }
 
-                        TextButton(onClick = onOpenSettings) {
+                        TextButton(onClick = onNavigateToCards) {
                             Text(
-                                text = if (state.bankAccounts.isEmpty()) "+ Add Bank" else "Manage",
+                                text = if (state.bankAccounts.isEmpty()) "+ Add" else "Manage",
                                 color = PrimaryNeon,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -682,10 +889,10 @@ fun DashboardScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isSelected) Color(0xFF0F382C) else Color(0xFF1E293B))
+                                        .background(if (isSelected) PrimaryNeon.copy(alpha = 0.14f) else SurfaceDark)
                                         .border(
                                             1.dp,
-                                            if (isSelected) Color(0xFF10B981) else Color(0xFF334155),
+                                            if (isSelected) PrimaryNeon else BorderDark,
                                             RoundedCornerShape(14.dp)
                                         )
                                         .clickable {
@@ -709,8 +916,8 @@ fun DashboardScreen(
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text(
-                                            text = "Bal: $currencySymbol${formatter.format(flow.currentBalance.toLong())}",
-                                            color = if (isSelected) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                            text = "Bal: ${maskableAmount(flow.currentBalance)}",
+                                            color = PrimaryNeon,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp
                                         )
@@ -719,8 +926,18 @@ fun DashboardScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("+₹%,.0f".format(flow.totalInflow), color = IncomeGreen, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                                            Text("-₹%,.0f".format(flow.totalOutflow), color = ExpenseRed, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                text = if (isBalanceRevealed) "+$currencySymbol${formatter.format(flow.totalInflow.toLong())}" else "+$currencySymbol••••",
+                                                color = IncomeGreen,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = if (isBalanceRevealed) "-$currencySymbol${formatter.format(flow.totalOutflow.toLong())}" else "-$currencySymbol••••",
+                                                color = ExpenseRed,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
                                         }
                                     }
                                 }
@@ -805,8 +1022,8 @@ fun DashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Pending to receive: $currencySymbol${formatter.format(state.totalBorrowedPending.toLong())}",
-                        color = Color(0xFF38BDF8),
+                        text = "Pending to receive: ${maskableAmount(state.totalBorrowedPending)}",
+                        color = PrimaryNeon,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -937,7 +1154,7 @@ fun DashboardScreen(
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "Split breakdown: ${item.splitDetails}",
-                                color = Color(0xFFA5B4FC),
+                                color = Color(0xFF94A3B8),
                                 fontSize = 11.sp
                             )
                         }
@@ -1117,11 +1334,23 @@ fun DashboardScreen(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "${state.recentTransactions.size} entries",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "${state.recentTransactions.size} entries",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "See All →",
+                        color = PrimaryNeon,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onNavigateToHistory() }
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
         }
@@ -1324,7 +1553,7 @@ fun TransactionItemRow(
     val isTransfer = tx.type == TransactionType.TRANSFER
     val amountColor = when {
         isExpense -> ExpenseRed
-        isTransfer -> Color(0xFF38BDF8)
+        isTransfer -> Color(0xFF94A3B8)
         else -> IncomeGreen
     }
     val amountPrefix = when {

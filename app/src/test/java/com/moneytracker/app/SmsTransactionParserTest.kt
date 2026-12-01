@@ -1,5 +1,8 @@
 package com.moneytracker.app
 
+import com.moneytracker.app.model.BankAccountEntity
+import com.moneytracker.app.model.BankAccountType
+import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.TransactionType
 import com.moneytracker.app.util.DateFilterType
@@ -66,5 +69,44 @@ class SmsTransactionParserTest {
 
         assertEquals(DateFilterType.CUSTOM_RANGE, filter.type)
         assertTrue(filter.startMillis < filter.endMillis)
+    }
+
+    @Test
+    fun `detects generic bank name and DLT sender code when unknown bank`() {
+        val bodySms = "Rs. 1,250.00 debited from Saraswat Co-op Bank A/c XX9912 via UPI on 01-12-26."
+        val parsedBodyBank = SmsTransactionParser.parseSmsBody("INFO-TXN", bodySms, 1733050000000L)
+        assertNotNull(parsedBodyBank)
+        assertTrue(parsedBodyBank!!.detectedBankName?.contains("Bank", ignoreCase = true) == true)
+
+        val dltSms = "INR 620.00 debited from your A/c XX4310 on 01-12-26 at Metro."
+        val parsedDlt = SmsTransactionParser.parseSmsBody("VK-COSMOS", dltSms, 1733050000000L)
+        assertNotNull(parsedDlt)
+        assertEquals("COSMOS", parsedDlt!!.detectedBankName)
+    }
+
+    @Test
+    fun `matches existing banks and cards cleanly and returns null when unseen`() {
+        val banks = listOf(
+            BankAccountEntity(id = 1L, bankName = "HDFC Bank", accountNumberLast4 = "7154", accountType = BankAccountType.SAVINGS)
+        )
+        val cards = listOf(
+            CreditCardEntity(
+                id = 2L,
+                cardName = "HDFC Millennia",
+                bankName = "HDFC Bank",
+                last4Digits = "4892",
+                creditLimit = 100000.0,
+                billingCycleDay = 15,
+                paymentDueDay = 5
+            )
+        )
+
+        assertEquals(1L, SmsTransactionParser.findMatchingBank("HDFC Bank", null, banks)?.id)
+        assertEquals(1L, SmsTransactionParser.findMatchingBank("Unknown Bank", "7154", banks)?.id)
+        assertNull(SmsTransactionParser.findMatchingBank("Cosmos Bank", "9999", banks))
+
+        assertEquals(2L, SmsTransactionParser.findMatchingCard("HDFC Bank", null, cards)?.id)
+        assertEquals(2L, SmsTransactionParser.findMatchingCard(null, "4892", cards)?.id)
+        assertNull(SmsTransactionParser.findMatchingCard("ICICI Sapphiro", "1111", cards))
     }
 }
