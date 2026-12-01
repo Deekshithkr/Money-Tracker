@@ -13,8 +13,8 @@ android {
         applicationId = "com.moneytracker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -80,9 +80,6 @@ dependencies {
 
     // Google Sign-In
     implementation(libs.play.services.auth)
-
-    // MongoDB Driver
-    implementation(libs.mongodb.driver.sync)
 
     // Debugging & Testing
     testImplementation(libs.junit)

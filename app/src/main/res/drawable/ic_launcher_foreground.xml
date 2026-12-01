@@ -3,40 +3,50 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer Shield Halo Shadow -->
+
+    <!-- Back Accent Card (Electric Indigo) -->
     <path
-        android:fillColor="#1510B981"
-        android:pathData="M54,20L84,33V58C84,76.5 71.2,93.5 54,98C36.8,93.5 24,76.5 24,58V33L54,20Z" />
-    <!-- Outer Shield Border -->
+        android:fillColor="#6366F1"
+        android:pathData="M30,36C30,32.7 32.7,30 36,30H72C75.3,30 78,32.7 78,36V44H30V36Z" />
+
+    <!-- Main Smart Wallet Body (Vibrant Emerald Gradient Feel) -->
     <path
         android:fillColor="#10B981"
-        android:pathData="M54,23L81,35V57C81,73.5 69.5,88.5 54,93C38.5,88.5 27,73.5 27,57V35L54,23Z" />
-    <!-- Inner Shield Body -->
+        android:pathData="M28,42C28,38.7 30.7,36 34,36H74C77.3,36 80,38.7 80,42V72C80,75.3 77.3,78 74,78H34C30.7,78 28,75.3 28,72V42Z" />
+
+    <!-- Inner Card Slate Face -->
     <path
         android:fillColor="#064E3B"
-        android:pathData="M54,26L78,36.5V56C78,71 67.8,84.5 54,88.5C40.2,84.5 30,71 30,56V36.5L54,26Z" />
-    <!-- Upward Trend Accent Line -->
+        android:pathData="M31,44C31,41.8 32.8,40 35,40H73C75.2,40 77,41.8 77,44V70C77,72.2 75.2,74 73,74H35C32.8,74 31,72.2 31,70V44Z" />
+
+    <!-- Rising Analytics Bars inside Wallet -->
     <path
         android:fillColor="#34D399"
-        android:pathData="M54,30L74,39V55C74,68 65.5,79.5 54,83.5C42.5,79.5 34,68 34,55V39L54,30Z" />
+        android:pathData="M37,61H42V69H37Z" />
     <path
-        android:fillColor="#042F2E"
-        android:pathData="M54,33L71,41V54.5C71,65.5 63.8,75.5 54,79C44.2,75.5 37,65.5 37,54.5V41L54,33Z" />
-    <!-- Indian Rupee (₹) symbol centered -->
-    <!-- Top Horizontal Bar 1 -->
+        android:fillColor="#38BDF8"
+        android:pathData="M45,55H50V69H45Z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,43H64V46.5H44Z" />
-    <!-- Top Horizontal Bar 2 -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,49.5H64V53H44Z" />
-    <!-- Curved Head & Stem & Diagonal Leg -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M47,43H57C60.5,43 63,45.5 63,49C63,52 60.8,54.5 57.5,54.9L64,66H58.5L52.5,55H47V66H43V43H47ZM47,46.5V51.5H56.5C58,51.5 59.2,50.4 59.2,49C59.2,47.6 58,46.5 56.5,46.5H47Z" />
-    <!-- Sparkle / Growth Star at top right of shield -->
+        android:fillColor="#A5B4FC"
+        android:pathData="M53,49H58V69H53Z" />
+
+    <!-- Upward Trend Arrow Line -->
     <path
         android:fillColor="#FBBF24"
-        android:pathData="M76,28L77.5,32L81.5,33.5L77.5,35L76,39L74.5,35L70.5,33.5L74.5,32Z" />
+        android:pathData="M36,56L46,48L54,44L61,39L62.8,41.4L54.8,47.1L47.3,50.8L38,58.5Z" />
+
+    <!-- Gold Magnetic Clasp / Badge on Right -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M62,51H79C80.1,51 81,51.9 81,53V63C81,64.1 80.1,65 79,65H62C59.8,65 58,63.2 58,61V55C58,52.8 59.8,51 62,51Z" />
+
+    <!-- Clasp Center Dot -->
+    <path
+        android:fillColor="#064E3B"
+        android:pathData="M65,56C63.9,56 63,56.9 63,58C63,59.1 63.9,60 65,60C66.1,60 67,59.1 67,58C67,56.9 66.1,56 65,56Z" />
+
+    <!-- Top Right Sparkle -->
+    <path
+        android:fillColor="#FDE047"
+        android:pathData="M73,26L74.4,29.6L78,31L74.4,32.4L73,36L71.6,32.4L68,31L71.6,29.6Z" />
 </vector>

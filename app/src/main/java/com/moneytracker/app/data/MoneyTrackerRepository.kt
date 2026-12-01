@@ -1,30 +1,39 @@
 package com.moneytracker.app.data
 
+import androidx.room.withTransaction
+import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
+import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
+import com.moneytracker.app.model.RecurringType
 import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
+import com.moneytracker.app.util.RecurringScheduleHelper
 import kotlinx.coroutines.flow.Flow
 
 class MoneyTrackerRepository(
+    private val database: AppDatabase,
     private val transactionDao: TransactionDao,
     private val creditCardDao: CreditCardDao,
     private val recurringDao: RecurringDao,
     private val borrowedDao: BorrowedDao,
-    private val bankAccountDao: BankAccountDao
+    private val bankAccountDao: BankAccountDao,
+    private val processedSmsDao: ProcessedSmsDao
 ) {
     val allTransactions: Flow<List<TransactionEntity>> = transactionDao.getAllTransactions()
-    val recentTransactions: Flow<List<TransactionEntity>> = transactionDao.getRecentTransactions(15)
+    val recentTransactions: Flow<List<TransactionEntity>> = transactionDao.getRecentTransactions(25)
     val allCreditCards: Flow<List<CreditCardEntity>> = creditCardDao.getAllCards()
-    val allBankAccounts: Flow<List<com.moneytracker.app.model.BankAccountEntity>> = bankAccountDao.getAllBankAccounts()
+    val allBankAccounts: Flow<List<BankAccountEntity>> = bankAccountDao.getAllBankAccounts()
+    val allRecurringItems: Flow<List<RecurringItemEntity>> = recurringDao.getAllRecurringItems()
     val activeRecurringItems: Flow<List<RecurringItemEntity>> = recurringDao.getActiveRecurringItems()
     val activeLoans: Flow<List<RecurringItemEntity>> = recurringDao.getActiveLoans()
     val nonLoanRecurringItems: Flow<List<RecurringItemEntity>> = recurringDao.getNonLoanRecurringItems()
     val allBorrowedItems: Flow<List<BorrowedItemEntity>> = borrowedDao.getAllBorrowedItems()
     val activeBorrowedItems: Flow<List<BorrowedItemEntity>> = borrowedDao.getActiveBorrowedItems()
+    val visibleSmsMessages: Flow<List<ProcessedSmsEntity>> = processedSmsDao.getVisibleSms()
 
     fun getCategorySpending(startTime: Long, endTime: Long): Flow<List<CategorySpend>> =
         transactionDao.getCategorySpending(startTime, endTime)
@@ -50,17 +59,106 @@ class MoneyTrackerRepository(
     fun getTransactionsByCreditCard(cardId: Long): Flow<List<TransactionEntity>> =
         transactionDao.getTransactionsByCreditCard(cardId)
 
-    suspend fun addTransaction(transaction: TransactionEntity): Long =
-        transactionDao.insert(transaction)
+    suspend fun addTransaction(transaction: TransactionEntity): Long = database.withTransaction {
+        val newId = transactionDao.insert(transaction)
+        val smsHash = transaction.smsHash
+        if (!smsHash.isNullOrBlank()) {
+            val existingSms = processedSmsDao.getByHash(smsHash)
+            if (existingSms != null) {
+                processedSmsDao.update(
+                    existingSms.copy(
+                        isAdded = true,
+                        isDismissed = false,
+                        linkedTransactionId = newId
+                    )
+                )
+            }
+        }
+        newId
+    }
 
-    suspend fun updateTransaction(transaction: TransactionEntity) =
-        transactionDao.update(transaction)
+    suspend fun updateTransaction(updated: TransactionEntity) = database.withTransaction {
+        val old = transactionDao.getById(updated.id)
+        transactionDao.update(updated)
 
-    suspend fun deleteTransaction(transaction: TransactionEntity) =
+        if (old != null && old.borrowedItemId != null) {
+            val borrowed = borrowedDao.getById(old.borrowedItemId)
+            if (borrowed != null) {
+                val newReceived = if (updated.borrowedItemId == old.borrowedItemId) {
+                    (borrowed.amountReceived - old.amount + updated.amount).coerceAtLeast(0.0)
+                } else {
+                    (borrowed.amountReceived - old.amount).coerceAtLeast(0.0)
+                }
+                borrowedDao.update(
+                    borrowed.copy(
+                        amountReceived = newReceived,
+                        isSettled = newReceived >= borrowed.totalAmount
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun deleteTransaction(transaction: TransactionEntity) = database.withTransaction {
         transactionDao.delete(transaction)
+
+        // Revert linked recurring payment / loan EMI progress if deleted
+        val recId = transaction.recurringItemId
+        if (recId != null) {
+            val rec = recurringDao.getById(recId)
+            if (rec != null) {
+                val updatedPaid = (rec.paidTenureMonths - 1).coerceAtLeast(0)
+                val rewoundDue = RecurringScheduleHelper.rewindOneCycle(
+                    currentDueMillis = rec.nextDueDateMillis,
+                    dueDayOfMonth = rec.dueDayOfMonth,
+                    frequency = rec.frequency
+                )
+                val previousTx = transactionDao.getLatestForRecurring(recId)
+                recurringDao.update(
+                    rec.copy(
+                        paidTenureMonths = updatedPaid,
+                        nextDueDateMillis = rewoundDue,
+                        lastPaidMillis = previousTx?.dateMillis,
+                        isActive = true
+                    )
+                )
+            }
+        }
+
+        // Revert linked borrowed repayment if deleted
+        val borrowedId = transaction.borrowedItemId
+        if (borrowedId != null) {
+            val borrowed = borrowedDao.getById(borrowedId)
+            if (borrowed != null) {
+                val newReceived = (borrowed.amountReceived - transaction.amount).coerceAtLeast(0.0)
+                borrowedDao.update(
+                    borrowed.copy(
+                        amountReceived = newReceived,
+                        isSettled = newReceived >= borrowed.totalAmount
+                    )
+                )
+            }
+        }
+
+        // Revert linked SMS status if deleted
+        processedSmsDao.markUnaddedByTransactionId(transaction.id)
+        val hash = transaction.smsHash
+        if (!hash.isNullOrBlank()) {
+            processedSmsDao.markUnaddedByHash(hash)
+        }
+    }
 
     suspend fun addCreditCard(card: CreditCardEntity): Long =
         creditCardDao.insert(card)
+
+    suspend fun updateCreditCard(card: CreditCardEntity) =
+        creditCardDao.update(card)
+
+    suspend fun deleteCreditCard(card: CreditCardEntity) = database.withTransaction {
+        transactionDao.clearCardReference(card.id)
+        recurringDao.clearCardReference(card.id)
+        creditCardDao.delete(card)
+    }
 
     suspend fun addRecurringItem(item: RecurringItemEntity): Long =
         recurringDao.insert(item)
@@ -68,8 +166,10 @@ class MoneyTrackerRepository(
     suspend fun updateRecurringItem(item: RecurringItemEntity) =
         recurringDao.update(item)
 
-    suspend fun deleteRecurringItem(item: RecurringItemEntity) =
+    suspend fun deleteRecurringItem(item: RecurringItemEntity) = database.withTransaction {
+        transactionDao.clearRecurringReference(item.id)
         recurringDao.delete(item)
+    }
 
     suspend fun addBorrowedItem(item: BorrowedItemEntity): Long =
         borrowedDao.insert(item)
@@ -77,14 +177,18 @@ class MoneyTrackerRepository(
     suspend fun updateBorrowedItem(item: BorrowedItemEntity) =
         borrowedDao.update(item)
 
-    suspend fun deleteBorrowedItem(item: BorrowedItemEntity) =
+    suspend fun deleteBorrowedItem(item: BorrowedItemEntity) = database.withTransaction {
+        transactionDao.clearBorrowedReference(item.id)
         borrowedDao.delete(item)
+    }
 
     suspend fun recordBorrowedRepayment(
         item: BorrowedItemEntity,
         amountReceived: Double,
-        paymentMethod: PaymentMethod = PaymentMethod.UPI
-    ) {
+        paymentMethod: PaymentMethod = PaymentMethod.UPI,
+        bankAccountId: Long? = null,
+        bankName: String? = null
+    ) = database.withTransaction {
         val newReceived = item.amountReceived + amountReceived
         val isSettled = newReceived >= item.totalAmount
         borrowedDao.update(
@@ -94,7 +198,6 @@ class MoneyTrackerRepository(
             )
         )
 
-        // Automatically log an Income transaction for this repayment
         val now = System.currentTimeMillis()
         transactionDao.insert(
             TransactionEntity(
@@ -103,43 +206,80 @@ class MoneyTrackerRepository(
                 type = TransactionType.INCOME,
                 category = Category.CASHBACK,
                 paymentMethod = paymentMethod,
+                bankAccountId = bankAccountId,
+                bankName = bankName,
                 dateMillis = now,
-                note = "Received repayment (${item.receiveMethod})"
+                note = "Received repayment (${item.receiveMethod})",
+                borrowedItemId = item.id
             )
         )
     }
 
-    suspend fun recordLoanPayment(loanItem: RecurringItemEntity) {
-        val updatedPaidMonths = loanItem.paidTenureMonths + 1
-        val isFinished = updatedPaidMonths >= loanItem.totalTenureMonths
-        
-        // 1. Update recurring item
+    suspend fun markRecurringPaid(
+        item: RecurringItemEntity,
+        paymentMethod: PaymentMethod = item.defaultPaymentMethod,
+        bankAccountId: Long? = item.linkedBankAccountId,
+        bankName: String? = null,
+        creditCardId: Long? = item.linkedCreditCardId
+    ) = database.withTransaction {
+        val now = System.currentTimeMillis()
+        val updatedPaidMonths = item.paidTenureMonths + 1
+        val isFinished = item.hasEndDuration && item.totalTenureMonths > 0 && updatedPaidMonths >= item.totalTenureMonths
+        val nextDue = RecurringScheduleHelper.advanceOneCycle(
+            currentDueMillis = item.nextDueDateMillis,
+            dueDayOfMonth = item.dueDayOfMonth,
+            frequency = item.frequency
+        )
+
         recurringDao.update(
-            loanItem.copy(
+            item.copy(
                 paidTenureMonths = updatedPaidMonths,
+                nextDueDateMillis = nextDue,
+                lastPaidMillis = now,
                 isActive = !isFinished
             )
         )
 
-        // 2. Insert expense transaction
-        val now = System.currentTimeMillis()
+        val txType = if (item.recurringType.isCredit) TransactionType.INCOME else TransactionType.EXPENSE
+        val txCategory = when {
+            item.isLoan -> Category.LOAN_EMI
+            item.recurringType == RecurringType.SALARY -> Category.SALARY
+            item.recurringType == RecurringType.RENTAL_INCOME -> Category.SALARY
+            item.recurringType == RecurringType.FREELANCE_RETAINER -> Category.FREELANCE
+            item.recurringType == RecurringType.SIP_INVESTMENT -> Category.INVESTMENT
+            item.recurringType == RecurringType.SUBSCRIPTION -> Category.ENTERTAINMENT
+            item.recurringType == RecurringType.HOUSE_RENT || item.recurringType == RecurringType.UTILITY_BILL -> Category.BILLS
+            else -> Category.OTHER
+        }
+
+        val tenureLabel = if (item.hasEndDuration && item.totalTenureMonths > 0) {
+            " ($updatedPaidMonths/${item.totalTenureMonths})"
+        } else ""
+
         transactionDao.insert(
             TransactionEntity(
-                title = "${loanItem.title} (EMI $updatedPaidMonths/${loanItem.totalTenureMonths})",
-                amount = loanItem.amount,
-                type = TransactionType.EXPENSE,
-                category = Category.LOAN_EMI,
-                paymentMethod = loanItem.defaultPaymentMethod,
-                creditCardId = loanItem.linkedCreditCardId,
+                title = "${item.title}$tenureLabel",
+                amount = item.amount,
+                type = txType,
+                category = txCategory,
+                paymentMethod = paymentMethod,
+                creditCardId = if (paymentMethod == PaymentMethod.CREDIT_CARD) creditCardId else null,
+                bankAccountId = if (paymentMethod != PaymentMethod.CREDIT_CARD) bankAccountId else null,
+                bankName = if (paymentMethod != PaymentMethod.CREDIT_CARD) bankName else null,
                 dateMillis = now,
-                note = "Auto-recorded recurring EMI payment",
+                note = if (item.recurringType.isCredit) "Recurring credit received" else "Recurring payment settled",
                 isRecurring = true,
-                recurringItemId = loanItem.id
+                recurringItemId = item.id
             )
         )
     }
 
-    suspend fun settleCreditCardBill(card: CreditCardEntity, paymentAmount: Double) {
+    suspend fun settleCreditCardBill(
+        card: CreditCardEntity,
+        paymentAmount: Double,
+        bankAccountId: Long? = null,
+        bankName: String? = null
+    ) {
         val now = System.currentTimeMillis()
         transactionDao.insert(
             TransactionEntity(
@@ -149,36 +289,47 @@ class MoneyTrackerRepository(
                 category = Category.BILLS,
                 paymentMethod = PaymentMethod.NET_BANKING,
                 creditCardId = card.id,
+                bankAccountId = bankAccountId,
+                bankName = bankName,
                 dateMillis = now,
                 note = "Statement settlement for ending in ${card.last4Digits}"
             )
         )
     }
 
-    suspend fun addBankAccount(bank: com.moneytracker.app.model.BankAccountEntity): Long =
+    suspend fun addBankAccount(bank: BankAccountEntity): Long =
         bankAccountDao.insertBankAccount(bank)
 
-    suspend fun updateBankAccount(bank: com.moneytracker.app.model.BankAccountEntity) =
+    suspend fun updateBankAccount(bank: BankAccountEntity) =
         bankAccountDao.updateBankAccount(bank)
 
-    suspend fun deleteBankAccount(bank: com.moneytracker.app.model.BankAccountEntity) =
+    suspend fun deleteBankAccount(bank: BankAccountEntity) = database.withTransaction {
+        transactionDao.clearBankReference(bank.id)
+        recurringDao.clearBankReference(bank.id)
         bankAccountDao.deleteBankAccount(bank)
+    }
+
+    suspend fun saveScannedSms(items: List<ProcessedSmsEntity>) {
+        if (items.isNotEmpty()) {
+            processedSmsDao.insertAllIgnore(items)
+        }
+    }
+
+    suspend fun dismissSms(sms: ProcessedSmsEntity) {
+        processedSmsDao.upsert(sms.copy(isDismissed = true))
+    }
 
     suspend fun clearAllData() {
-        transactionDao.deleteAll()
-        creditCardDao.deleteAll()
-        recurringDao.deleteAll()
-        borrowedDao.deleteAll()
-        bankAccountDao.deleteAll()
+        database.clearAllData()
     }
 
     suspend fun restoreAllData(
         transactions: List<TransactionEntity>,
-        bankAccounts: List<com.moneytracker.app.model.BankAccountEntity>,
+        bankAccounts: List<BankAccountEntity>,
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
         borrowedItems: List<BorrowedItemEntity>
-    ) {
+    ) = database.withTransaction {
         if (transactions.isNotEmpty()) transactionDao.insertAll(transactions)
         if (creditCards.isNotEmpty()) creditCardDao.insertAll(creditCards)
         if (recurringItems.isNotEmpty()) recurringDao.insertAll(recurringItems)

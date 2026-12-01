@@ -42,9 +42,6 @@ androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx"
 # Google Sign In
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version = "21.3.0" }
 
-# MongoDB
-mongodb-driver-sync = { group = "org.mongodb", name = "mongodb-driver-sync", version = "5.2.1" }
-
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

@@ -45,6 +45,18 @@ A modern, high-performance personal finance Android application built using **Je
 - **Fixed Outflows & Subscriptions**:
   - Netflix, Spotify, Prime Video, High-speed fiber internet, Mutual Fund SIPs.
 - **Committed Cashflow Banner**: Calculates Net Monthly Fixed Surplus (Fixed Inflow minus Fixed Outflows).
+- **Months Left & Overdue Alerts**: Tracks months remaining (including current month) with 1-tap "Mark Paid" and automatic red **OVERDUE** status transitions if a month passes unpaid.
+
+### 6. 📩 New Messages (SMS Transaction Reader)
+- Scans bank debit/credit SMS alerts directly on-device (`READ_SMS`) with 1-click **Add** confirmation showing parsed Amount and Debit/Credit toggle.
+
+### 7. 🔐 Thumb / Biometric Security & Google Drive Backup
+- Protects the app at launch (and when switching back from background) using fingerprint/device lock + optional 4-digit backup PIN.
+- 100% Offline-first local Room SQLite storage with direct **Google Drive JSON Backup & Restore** and Excel CSV export.
+
+### 8. 📅 Date Range & Previous Month Filtering
+- Browse any previous month or pick custom **From – To** date ranges across Overview, Visual Analytics, Credit Cards, and History.
+- Bidirectional linked updates: editing or deleting any transaction, card settlement, EMI payment, or repayment automatically updates all linked balances and schedules.
 
 ---
 

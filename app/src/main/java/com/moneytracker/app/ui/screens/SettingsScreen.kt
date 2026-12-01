@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,30 +17,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -69,11 +67,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.moneytracker.app.model.BankAccountType
 import com.moneytracker.app.notification.RecurringReminderWorker
+import com.moneytracker.app.security.BiometricAuthHelper
 import com.moneytracker.app.sync.GoogleAuthDriveHelper
 import com.moneytracker.app.sync.UserProfile
 import com.moneytracker.app.ui.BankCashFlow
@@ -82,22 +83,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    contentPadding: PaddingValues = PaddingValues(0.dp)
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    onBeforeExternalActivity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val dashboardState by viewModel.dashboardState.collectAsState()
     val userProfile by viewModel.userProfile.collectAsState()
-    val isSyncing by viewModel.isSyncing.collectAsState()
 
     var showAddBankDialog by remember { mutableStateOf(false) }
-    var showManualAccountDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
     var reminderNotificationEnabled by remember { mutableStateOf(true) }
+    var appLockEnabled by remember { mutableStateOf(BiometricAuthHelper.isAppLockEnabled(context)) }
+    var lockOnBackgroundEnabled by remember { mutableStateOf(BiometricAuthHelper.isLockOnBackgroundEnabled(context)) }
+    var hasCustomPin by remember { mutableStateOf(BiometricAuthHelper.getCustomPin(context) != null) }
     var statusFeedbackMessage by remember { mutableStateOf<String?>(null) }
 
     // Google Sign-In launcher
@@ -117,17 +120,23 @@ fun SettingsScreen(
                         photoUrl = account.photoUrl?.toString() ?: ""
                     )
                     viewModel.setUserProfile(profile)
-                    // Automatically pull any cloud data for this user
-                    viewModel.pullUserDataFromMongo(profile.email) { _, msg ->
-                        statusFeedbackMessage = msg
-                    }
+                    statusFeedbackMessage = "Signed in as ${profile.email}. You can now backup & restore via Google Drive."
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                statusFeedbackMessage = "Google Sign-In failed (${e.message}). You can use Manual Email Account creation below."
+                statusFeedbackMessage = "Google Sign-In could not complete (${e.localizedMessage ?: "error"}). Google Drive file backup/restore below still works directly!"
             }
-        } else {
-            statusFeedbackMessage = "Google Sign-In canceled or unconfigured. You can create an instant email account below."
+        }
+    }
+
+    // Google Drive / Files JSON Save launcher (CreateDocument saves straight into Drive or Storage)
+    val saveDriveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveBackupToUri(context, uri) { _, msg ->
+                statusFeedbackMessage = msg
+            }
         }
     }
 
@@ -159,7 +168,7 @@ fun SettingsScreen(
             ) {
                 Column {
                     Text(
-                        text = "Preferences & Cloud",
+                        text = "Preferences, Security & Backup",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFF10B981)
                     )
@@ -187,7 +196,7 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // 1. Account & SSO / Manual Creation Card
+        // 1. Thumb / Biometric Security Card (Requirement #7)
         // -------------------------------------------------------------
         item {
             Card(
@@ -198,7 +207,125 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        text = "ACCOUNT & CLOUD IDENTITY",
+                        text = "SECURITY & THUMB LOCK",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF9CA3AF),
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF064E3B)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Fingerprint,
+                                    contentDescription = null,
+                                    tint = Color(0xFF34D399),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Thumb / Biometric App Lock",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Require fingerprint or device lock when opening app",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = appLockEnabled,
+                            onCheckedChange = {
+                                appLockEnabled = it
+                                BiometricAuthHelper.setAppLockEnabled(context, it)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF10B981),
+                                checkedTrackColor = Color(0xFF064E3B)
+                            )
+                        )
+                    }
+
+                    if (appLockEnabled) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Re-lock on App Switch",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "Automatically lock when returning from background",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = lockOnBackgroundEnabled,
+                                onCheckedChange = {
+                                    lockOnBackgroundEnabled = it
+                                    BiometricAuthHelper.setLockOnBackgroundEnabled(context, it)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF10B981),
+                                    checkedTrackColor = Color(0xFF064E3B)
+                                )
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showSetPinDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (hasCustomPin) "Change / Remove 4-Digit Backup PIN" else "Set 4-Digit Backup PIN (Optional)",
+                                fontSize = 12.sp,
+                                color = Color(0xFFA5B4FC)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 2. Google Drive Backup & Account (MongoDB Removed!)
+        // -------------------------------------------------------------
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "GOOGLE DRIVE BACKUP & RESTORE",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF9CA3AF),
@@ -213,7 +340,7 @@ fun SettingsScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(46.dp)
                                     .clip(CircleShape)
                                     .background(
                                         Brush.linearGradient(
@@ -225,37 +352,35 @@ fun SettingsScreen(
                                 Text(
                                     text = userProfile.displayName.take(1).uppercase(),
                                     color = Color.White,
-                                    fontSize = 20.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = userProfile.displayName.ifBlank { "Active User" },
+                                    text = userProfile.displayName.ifBlank { "Google User" },
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color.White,
-                                    fontSize = 16.sp
+                                    fontSize = 15.sp
                                 )
                                 Text(
                                     text = userProfile.email,
                                     color = Color(0xFF9CA3AF),
-                                    fontSize = 13.sp
+                                    fontSize = 12.sp
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = null,
                                         tint = Color(0xFF10B981),
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Cloud Partition Active",
+                                        text = "Google Account Linked",
                                         color = Color(0xFF10B981),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
+                                        fontSize = 11.sp
                                     )
                                 }
                             }
@@ -270,147 +395,26 @@ fun SettingsScreen(
                                 Text("Sign Out", fontSize = 12.sp, color = Color(0xFFEF4444))
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Button to pull cloud data for this account
-                        OutlinedButton(
+                        Spacer(modifier = Modifier.height(14.dp))
+                    } else {
+                        Button(
                             onClick = {
-                                viewModel.pullUserDataFromMongo(userProfile.email) { _, msg ->
-                                    statusFeedbackMessage = msg
-                                }
+                                onBeforeExternalActivity()
+                                val client = GoogleAuthDriveHelper.getGoogleSignInClient(context)
+                                googleSignInLauncher.launch(client.signInIntent)
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            enabled = !isSyncing
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                         ) {
-                            Icon(Icons.Default.CloudDownload, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Pull / Restore My Cloud Data", fontSize = 12.sp, color = Color(0xFF38BDF8))
+                            Text("Sign in with Google", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
-                    } else {
-                        Column {
-                            Text(
-                                text = "Sign in or create your personal account to ensure all transactions and loans are backed up to your dedicated cloud partition.",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        val client = GoogleAuthDriveHelper.getGoogleSignInClient(context)
-                                        googleSignInLauncher.launch(client.signInIntent)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
-                                ) {
-                                    Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Google SSO", fontSize = 12.sp)
-                                }
-
-                                Button(
-                                    onClick = { showManualAccountDialog = true },
-                                    modifier = Modifier.weight(1.1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
-                                ) {
-                                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Manual Account", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // -------------------------------------------------------------
-        // 2. Cloud Backup & Automatic Sync (No Manual Push)
-        // -------------------------------------------------------------
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1F2937))
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "CLOUD BACKUP & AUTO-SYNC",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF9CA3AF),
-                            letterSpacing = 1.sp
-                        )
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color(0xFF10B981)
-                            )
-                        }
+                        Spacer(modifier = Modifier.height(14.dp))
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Real-Time MongoDB Auto-Sync Active Badge
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF064E3B).copy(alpha = 0.5f))
-                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF047857)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudSync,
-                                contentDescription = "Auto-Sync",
-                                tint = Color(0xFF34D399),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "⚡ Real-Time Auto-Sync: ACTIVE",
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF34D399),
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = "Every transaction, loan & bank auto-syncs silently to MongoDB in the background.",
-                                color = Color(0xFFE2E8F0),
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Google Drive Backup & Import Row
+                    // Google Drive Backup Card
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -443,9 +447,9 @@ fun SettingsScreen(
                             )
                             val lastBackup = GoogleAuthDriveHelper.getLastDriveBackupTime(context)
                             val backupText = if (lastBackup > 0) {
-                                "Last: " + SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(lastBackup))
+                                "Last backup: " + SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(lastBackup))
                             } else {
-                                "Ready to backup / restore"
+                                "100% local & private backup to your Google Drive"
                             }
                             Text(
                                 text = backupText,
@@ -462,26 +466,50 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = { viewModel.backupToGoogleDrive(context) },
+                            onClick = {
+                                onBeforeExternalActivity()
+                                viewModel.backupToGoogleDrive(context) { _, msg ->
+                                    statusFeedbackMessage = msg
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                         ) {
                             Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Backup to Drive", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Share to Drive", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
 
                         Button(
-                            onClick = { driveImportLauncher.launch("*/*") },
+                            onClick = {
+                                onBeforeExternalActivity()
+                                val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+                                saveDriveDocumentLauncher.launch("MoneyTracker_Backup_$ts.json")
+                            },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
                         ) {
-                            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Import from Drive", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Save to Drive", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            onBeforeExternalActivity()
+                            driveImportLauncher.launch("*/*")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restore from Google Drive Backup (.json)", fontSize = 12.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -507,7 +535,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Export your entire financial diary with executive KPI summaries, bank cash flows, category spending, loans, and borrowed money registers directly into Microsoft Excel or Google Sheets.",
+                        text = "Export your entire financial diary with executive KPI summaries, bank cash flows, category spending, loans, and borrowed money registers into Excel or Google Sheets.",
                         color = Color(0xFF9CA3AF),
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -515,7 +543,10 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Button(
-                        onClick = { viewModel.exportToExcel(context) },
+                        onClick = {
+                            onBeforeExternalActivity()
+                            viewModel.exportToExcel(context)
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF047857))
@@ -523,7 +554,7 @@ fun SettingsScreen(
                         Icon(imageVector = Icons.Default.FileDownload, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Export to Excel (.csv / .xlsx)",
+                            text = "Export to Excel (.csv)",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
@@ -595,10 +626,10 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Add your bank accounts to see inflows, outflows, and net cash flow per bank.",
+                                    text = "Add your bank accounts to see inflows, outflows, and real-time balances per bank.",
                                     color = Color(0xFF94A3AF),
                                     fontSize = 12.sp,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -766,46 +797,89 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Money Tracker v1.3.0 (Build 4)",
+                    text = "Money Tracker v1.4.0 (Build 5)",
                     color = Color(0xFF6B7280),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Crafted with Jetpack Compose & Material 3",
+                    text = "100% Offline-First • Google Drive Backup Supported",
                     color = Color(0xFF4B5563),
                     fontSize = 11.sp
                 )
             }
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(84.dp))
         }
     }
 
-    // -------------------------------------------------------------
-    // Manual Account Dialog
-    // -------------------------------------------------------------
-    if (showManualAccountDialog) {
-        ManualAccountDialog(
-            onDismiss = { showManualAccountDialog = false },
-            onSave = { name, email ->
-                GoogleAuthDriveHelper.saveManualUser(context, name, email)
-                val profile = UserProfile(
-                    isSignedIn = true,
-                    displayName = name,
-                    email = email
-                )
-                viewModel.setUserProfile(profile)
-                showManualAccountDialog = false
-                viewModel.pullUserDataFromMongo(email) { _, msg ->
-                    statusFeedbackMessage = msg
+    // Set / Change 4-Digit Backup PIN Dialog
+    if (showSetPinDialog) {
+        var newPin by remember { mutableStateOf("") }
+        var pinErr by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSetPinDialog = false },
+            containerColor = Color(0xFF1E293B),
+            title = { Text("4-Digit Backup PIN", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter a 4-digit backup PIN in case thumb authentication is unavailable.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) { newPin = it; pinErr = "" } },
+                        label = { Text("4-Digit PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (pinErr.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(pinErr, color = Color(0xFFEF4444), fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newPin.length == 4) {
+                            BiometricAuthHelper.setCustomPin(context, newPin)
+                            hasCustomPin = true
+                            showSetPinDialog = false
+                            statusFeedbackMessage = "4-digit backup PIN saved."
+                        } else {
+                            pinErr = "Please enter exactly 4 digits"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                ) {
+                    Text("Save PIN")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (hasCustomPin) {
+                        TextButton(onClick = {
+                            BiometricAuthHelper.setCustomPin(context, null)
+                            hasCustomPin = false
+                            showSetPinDialog = false
+                        }) {
+                            Text("Remove PIN", color = Color(0xFFEF4444))
+                        }
+                    }
+                    TextButton(onClick = { showSetPinDialog = false }) {
+                        Text("Cancel", color = Color(0xFF94A3B8))
+                    }
                 }
             }
         )
     }
 
-    // -------------------------------------------------------------
     // Add Bank Account Dialog
-    // -------------------------------------------------------------
     if (showAddBankDialog) {
         AddBankDialog(
             onDismiss = { showAddBankDialog = false },
@@ -816,9 +890,7 @@ fun SettingsScreen(
         )
     }
 
-    // -------------------------------------------------------------
     // Reset Data Confirmation Dialog
-    // -------------------------------------------------------------
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
@@ -851,9 +923,7 @@ fun SettingsScreen(
         )
     }
 
-    // -------------------------------------------------------------
     // Help & FAQ Dialog
-    // -------------------------------------------------------------
     if (showHelpDialog) {
         HelpDialog(onDismiss = { showHelpDialog = false })
     }
@@ -863,7 +933,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { statusFeedbackMessage = null },
             containerColor = Color(0xFF1E293B),
-            title = { Text("Cloud & Backup Status", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Backup & Status", color = Color.White, fontWeight = FontWeight.Bold) },
             text = { Text(msg, color = Color(0xFFCBD5E1), fontSize = 13.sp) },
             confirmButton = {
                 Button(
@@ -878,73 +948,16 @@ fun SettingsScreen(
 }
 
 @Composable
-fun ManualAccountDialog(
-    onDismiss: () -> Unit,
-    onSave: (name: String, email: String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var errorMsg by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1E293B),
-        title = { Text("Create / Sign In Account", color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Enter your Name and Email to partition your data on MongoDB Cloud and sync between devices.",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; errorMsg = "" },
-                    label = { Text("Your Name *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it; errorMsg = "" },
-                    label = { Text("Your Email *") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (errorMsg.isNotBlank()) {
-                    Text(errorMsg, color = Color(0xFFEF4444), fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isBlank() || email.isBlank() || !email.contains("@")) {
-                        errorMsg = "Please enter a valid Name and Email"
-                        return@Button
-                    }
-                    onSave(name.trim(), email.trim())
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
-            ) {
-                Text("Activate Account", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF94A3B8))
-            }
-        }
-    )
-}
-
-@Composable
 fun BankCashFlowCard(
     flow: BankCashFlow,
     onDelete: () -> Unit
 ) {
     val bank = flow.bank
+    val parsedColor = remember(bank.colorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(bank.colorHex.ifBlank { "#10B981" })) }
+            .getOrDefault(Color(0xFF10B981))
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -968,7 +981,7 @@ fun BankCashFlowCard(
                         Icon(
                             imageVector = Icons.Default.AccountBalance,
                             contentDescription = null,
-                            tint = Color(android.graphics.Color.parseColor(bank.colorHex.ifBlank { "#10B981" })),
+                            tint = parsedColor,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1001,21 +1014,20 @@ fun BankCashFlowCard(
             HorizontalDivider(color = Color(0xFF334155), thickness = 0.5.dp)
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Cash Flow Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text("Cash Inflow", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                    Text("Period Inflow", color = Color(0xFF94A3B8), fontSize = 11.sp)
                     Text("+₹%,.0f".format(flow.totalInflow), color = Color(0xFF10B981), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
                 Column {
-                    Text("Cash Outflow", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                    Text("Period Outflow", color = Color(0xFF94A3B8), fontSize = 11.sp)
                     Text("-₹%,.0f".format(flow.totalOutflow), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
                 Column {
-                    Text("Net Cash Flow", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                    Text("Period Net", color = Color(0xFF94A3B8), fontSize = 11.sp)
                     val netColor = if (flow.netCashFlow >= 0) Color(0xFF34D399) else Color(0xFFF87171)
                     val sign = if (flow.netCashFlow >= 0) "+" else ""
                     Text("$sign₹%,.0f".format(flow.netCashFlow), color = netColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -1029,7 +1041,6 @@ fun BankCashFlowCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddBankDialog(
     onDismiss: () -> Unit,
@@ -1052,7 +1063,7 @@ fun AddBankDialog(
             Text("Add Bank Account", color = Color.White, fontWeight = FontWeight.Bold)
         },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text("Select popular bank or enter custom:", color = Color(0xFF94A3B8), fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -1063,7 +1074,7 @@ fun AddBankDialog(
                     presetBanks.take(3).forEach { preset ->
                         FilterChip(
                             selected = bankName == preset,
-                            onClick = { bankName = preset },
+                            onClick = { bankName = preset; errorMessage = "" },
                             label = { Text(preset.take(8), fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Color(0xFF10B981),
@@ -1156,8 +1167,8 @@ fun AddBankDialog(
                         errorMessage = "Please enter Bank Name"
                         return@Button
                     }
-                    val bal = initialBalance.toDoubleOrNull() ?: 0.0
-                    onSave(bankName, accountHolder, last4Digits, selectedType, bal, selectedColor)
+                    val bal = initialBalance.replace(",", "").trim().toDoubleOrNull() ?: 0.0
+                    onSave(bankName.trim(), accountHolder, last4Digits, selectedType, bal, selectedColor)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
             ) {
@@ -1184,28 +1195,28 @@ fun HelpDialog(onDismiss: () -> Unit) {
             LazyColumn(modifier = Modifier.height(350.dp)) {
                 item {
                     HelpSectionItem(
-                        title = "Bank Accounts & Cash Flow",
-                        body = "Link your Bank Accounts to see how much cash flows in and out of each account. When adding transactions, choose the bank to automatically calculate real-time net balances."
+                        title = "Thumb / Biometric Security",
+                        body = "MoneyTracker protects your data with your thumbprint or device lock when opened. You can also configure a 4-digit backup PIN in Settings."
                     )
                     HelpSectionItem(
-                        title = "Borrowed & Split Money",
-                        body = "Track money lent to colleagues or friends, split restaurant bills into parts with custom names, choose repayment methods (UPI, Cash, Bank Transfer), and record repayments."
+                        title = "New Messages (SMS Reader)",
+                        body = "Tap Messages to read bank debit/credit alerts in 1 click. Tap Add on any message to review the fetched amount and Debit/Credit selection before saving."
                     )
                     HelpSectionItem(
-                        title = "MongoDB Real-Time Sync",
-                        body = "Whatever data is added or modified is automatically pushed to your dedicated MongoDB Cloud account in the background without needing manual sync."
+                        title = "Recurring Loans & Overdue Tracking",
+                        body = "Set how many months remain including the current month. Tap Mark Paid each cycle—if a due month passes unpaid, it turns red as OVERDUE automatically."
                     )
                     HelpSectionItem(
-                        title = "Google Drive Backup & Import",
-                        body = "Backup your data or import a backup JSON file whenever switching accounts or devices."
+                        title = "Linked Auto-Updates",
+                        body = "Editing or deleting any transaction, card settlement, loan EMI, or repayment automatically updates all linked bank balances, card limits, and schedules."
+                    )
+                    HelpSectionItem(
+                        title = "Google Drive Backup & Restore",
+                        body = "Backup your financial data securely to Google Drive (.json) and restore it anytime on any Android device. All financial records stay 100% private."
                     )
                     HelpSectionItem(
                         title = "Export to Excel & Sheets",
-                        body = "Generates a complete multi-sheet spreadsheet report formatted for Excel and Google Sheets, including KPI summaries, bank balances, category analysis, and active loan EMIs."
-                    )
-                    HelpSectionItem(
-                        title = "1-Day Before Payment Alerts",
-                        body = "Automatically notifies you 24 hours prior to recurring bill and loan EMI due dates so you never miss an auto-debit."
+                        body = "Generates a comprehensive CSV financial report formatted for Excel and Google Sheets."
                     )
                 }
             }

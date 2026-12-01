@@ -50,11 +50,13 @@ object ExcelExportHelper {
         val netCashFlow = totalIncome - totalExpense
         val totalBankBalance = bankAccounts.sumOf { bank ->
             val inflow = transactions.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-            val outflow = transactions.filter { it.bankAccountId == bank.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+            val outflow = transactions.filter { it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER) }.sumOf { it.amount }
             bank.initialBalance + inflow - outflow
         }
         val totalCardDebt = creditCards.sumOf { card ->
-            transactions.filter { it.creditCardId == card.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+            val charged = transactions.filter { it.creditCardId == card.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+            val settled = transactions.filter { it.creditCardId == card.id && it.type == TransactionType.TRANSFER }.sumOf { it.amount }
+            (charged - settled).coerceAtLeast(0.0)
         }
         val totalMoneyLentPending = borrowedItems.filter { !it.isSettled }.sumOf { it.remainingAmount }
         val totalMonthlyRecurring = recurringItems.filter { it.isActive }.sumOf { it.amount }
@@ -85,7 +87,7 @@ object ExcelExportHelper {
         } else {
             bankAccounts.forEach { bank ->
                 val inflow = transactions.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-                val outflow = transactions.filter { it.bankAccountId == bank.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+                val outflow = transactions.filter { it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER) }.sumOf { it.amount }
                 val netFlow = inflow - outflow
                 val currentBal = bank.initialBalance + netFlow
                 sb.append(escapeCsv(bank.bankName)).append(",")
@@ -209,21 +211,25 @@ object ExcelExportHelper {
     }
 
     fun shareExportFile(context: Context, file: File) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Money Tracker Financial Report")
-            putExtra(Intent.EXTRA_TEXT, "Here is the exported Financial Excel & Dashboard report from Money Tracker.")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Money Tracker Financial Report")
+                putExtra(Intent.EXTRA_TEXT, "Here is the exported Financial Excel & Dashboard report from Money Tracker.")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Open / Share Report in Excel or Google Sheets")
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
-        val chooser = Intent.createChooser(sendIntent, "Open / Share Report in Excel or Google Sheets")
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
     }
 
     private fun escapeCsv(value: String): String {

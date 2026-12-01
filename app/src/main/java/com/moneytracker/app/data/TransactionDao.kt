@@ -57,6 +57,24 @@ interface TransactionDao {
     @Query("SELECT paymentMethod, SUM(amount) as totalAmount FROM transactions WHERE type = 'EXPENSE' AND dateMillis >= :startTime AND dateMillis <= :endTime GROUP BY paymentMethod ORDER BY totalAmount DESC")
     fun getPaymentMethodBreakdown(startTime: Long, endTime: Long): Flow<List<PaymentMethodSpend>>
 
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE recurringItemId = :recurringId ORDER BY dateMillis DESC LIMIT 1")
+    suspend fun getLatestForRecurring(recurringId: Long): TransactionEntity?
+
+    @Query("UPDATE transactions SET bankAccountId = NULL WHERE bankAccountId = :bankId")
+    suspend fun clearBankReference(bankId: Long)
+
+    @Query("UPDATE transactions SET creditCardId = NULL WHERE creditCardId = :cardId")
+    suspend fun clearCardReference(cardId: Long)
+
+    @Query("UPDATE transactions SET recurringItemId = NULL, isRecurring = 0 WHERE recurringItemId = :recurringId")
+    suspend fun clearRecurringReference(recurringId: Long)
+
+    @Query("UPDATE transactions SET borrowedItemId = NULL WHERE borrowedItemId = :borrowedId")
+    suspend fun clearBorrowedReference(borrowedId: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(transaction: TransactionEntity): Long
 

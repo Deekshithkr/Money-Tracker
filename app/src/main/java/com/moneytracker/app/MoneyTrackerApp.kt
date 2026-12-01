@@ -12,11 +12,13 @@ class MoneyTrackerApp : Application() {
     val database by lazy { AppDatabase.getDatabase(this, applicationScope) }
     val repository by lazy {
         MoneyTrackerRepository(
-            database.transactionDao(),
-            database.creditCardDao(),
-            database.recurringDao(),
-            database.borrowedDao(),
-            database.bankAccountDao()
+            database = database,
+            transactionDao = database.transactionDao(),
+            creditCardDao = database.creditCardDao(),
+            recurringDao = database.recurringDao(),
+            borrowedDao = database.borrowedDao(),
+            bankAccountDao = database.bankAccountDao(),
+            processedSmsDao = database.processedSmsDao()
         )
     }
 }

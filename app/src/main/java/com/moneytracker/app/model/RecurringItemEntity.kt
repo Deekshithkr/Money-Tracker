@@ -33,14 +33,24 @@ data class RecurringItemEntity(
     val dueDayOfMonth: Int, // 1 - 31
     val defaultPaymentMethod: PaymentMethod = PaymentMethod.UPI,
     val linkedCreditCardId: Long? = null,
-    
-    // Loan tracking details
+    val linkedBankAccountId: Long? = null,
+
+    // Duration & Loan tracking details
     val isLoan: Boolean = false,
+    val hasEndDuration: Boolean = true,
     val totalTenureMonths: Int = 0,
     val paidTenureMonths: Int = 0,
     val originalLoanAmount: Double = 0.0,
     val interestRatePercent: Double = 0.0,
 
     val nextDueDateMillis: Long = System.currentTimeMillis(),
+    val lastPaidMillis: Long? = null,
     val isActive: Boolean = true
-)
+) {
+    val monthsLeftIncludingCurrent: Int
+        get() = if (hasEndDuration && totalTenureMonths > 0) {
+            (totalTenureMonths - paidTenureMonths).coerceAtLeast(0)
+        } else {
+            0
+        }
+}

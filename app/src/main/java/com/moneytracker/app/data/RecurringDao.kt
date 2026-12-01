@@ -11,14 +11,23 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RecurringDao {
-    @Query("SELECT * FROM recurring_items WHERE isActive = 1 ORDER BY dueDayOfMonth ASC")
+    @Query("SELECT * FROM recurring_items ORDER BY isActive DESC, nextDueDateMillis ASC")
+    fun getAllRecurringItems(): Flow<List<RecurringItemEntity>>
+
+    @Query("SELECT * FROM recurring_items WHERE isActive = 1 ORDER BY nextDueDateMillis ASC")
     fun getActiveRecurringItems(): Flow<List<RecurringItemEntity>>
 
-    @Query("SELECT * FROM recurring_items WHERE isLoan = 1 AND isActive = 1 ORDER BY dueDayOfMonth ASC")
+    @Query("SELECT * FROM recurring_items WHERE isLoan = 1 AND isActive = 1 ORDER BY nextDueDateMillis ASC")
     fun getActiveLoans(): Flow<List<RecurringItemEntity>>
 
-    @Query("SELECT * FROM recurring_items WHERE isLoan = 0 AND isActive = 1 ORDER BY dueDayOfMonth ASC")
+    @Query("SELECT * FROM recurring_items WHERE isLoan = 0 AND isActive = 1 ORDER BY nextDueDateMillis ASC")
     fun getNonLoanRecurringItems(): Flow<List<RecurringItemEntity>>
+
+    @Query("UPDATE recurring_items SET linkedBankAccountId = NULL WHERE linkedBankAccountId = :bankId")
+    suspend fun clearBankReference(bankId: Long)
+
+    @Query("UPDATE recurring_items SET linkedCreditCardId = NULL WHERE linkedCreditCardId = :cardId")
+    suspend fun clearCardReference(cardId: Long)
 
     @Query("SELECT * FROM recurring_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): RecurringItemEntity?

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moneytracker.app.data.CategorySpend
+import com.moneytracker.app.model.Category
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -34,6 +36,7 @@ fun AnimatedDonutChart(
     strokeWidth: Dp = 28.dp,
     centerTitle: String = "Total Spend",
     centerAmount: Double = 0.0,
+    selectedCategory: Category? = null,
     currencySymbol: String = "₹"
 ) {
     val total = remember(slices) {
@@ -47,9 +50,13 @@ fun AnimatedDonutChart(
         animationProgress.snapTo(0f)
         animationProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
         )
     }
+
+    val highlighted = slices.find { it.category == selectedCategory }
+    val displayTitle = highlighted?.category?.displayName ?: centerTitle
+    val displayAmount = highlighted?.totalAmount ?: centerAmount
 
     Box(
         modifier = modifier.size(chartSize),
@@ -76,14 +83,19 @@ fun AnimatedDonutChart(
             slices.forEach { slice ->
                 val sweep = ((slice.totalAmount / total) * 360f * animationProgress.value).toFloat()
                 if (sweep > 0.5f) {
+                    val isDimmed = selectedCategory != null && slice.category != selectedCategory
+                    val isFocused = selectedCategory != null && slice.category == selectedCategory
                     drawArc(
-                        color = Color(slice.category.colorHex),
+                        color = Color(slice.category.colorHex).copy(alpha = if (isDimmed) 0.3f else 1f),
                         startAngle = currentAngle,
                         sweepAngle = sweep,
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        style = Stroke(
+                            width = if (isFocused) strokePx + 6.dp.toPx() else strokePx,
+                            cap = StrokeCap.Round
+                        )
                     )
                 }
                 currentAngle += sweep
@@ -93,17 +105,16 @@ fun AnimatedDonutChart(
         // Center Text
         val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
         Box(contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.layout.Column(
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = centerTitle,
+                    text = displayTitle,
                     fontSize = 11.sp,
                     color = Color(0xFF94A3B8),
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "$currencySymbol${formatter.format(centerAmount.toLong())}",
+                    text = "$currencySymbol${formatter.format(displayAmount.toLong())}",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,

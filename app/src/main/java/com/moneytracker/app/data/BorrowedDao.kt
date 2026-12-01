@@ -17,6 +17,9 @@ interface BorrowedDao {
     @Query("SELECT * FROM borrowed_items WHERE isSettled = 0 ORDER BY dueDateMillis ASC")
     fun getActiveBorrowedItems(): Flow<List<BorrowedItemEntity>>
 
+    @Query("SELECT * FROM borrowed_items WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): BorrowedItemEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(item: BorrowedItemEntity): Long
 

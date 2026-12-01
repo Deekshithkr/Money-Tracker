@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallSplit
@@ -91,7 +96,7 @@ fun AddBorrowedSheet(
     val receiveMethods = listOf("UPI", "Cash", "Bank Transfer", "Net Banking")
     val dueOptions = listOf(3 to "3 Days", 7 to "1 Week", 15 to "15 Days", 30 to "1 Month")
 
-    val parsedAmount = amount.toDoubleOrNull() ?: 0.0
+    val parsedAmount = amount.replace(",", "").trim().toDoubleOrNull() ?: 0.0
     val splitAmountEach = if (isSplit && splitCount > 0 && parsedAmount > 0) {
         parsedAmount / splitCount
     } else 0.0
@@ -104,6 +109,8 @@ fun AddBorrowedSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             Row(
@@ -179,6 +186,7 @@ fun AddBorrowedSheet(
                     }
                 },
                 placeholder = { Text("0.00") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 isError = showError && parsedAmount <= 0,
                 supportingText = if (showError && parsedAmount <= 0) {
                     { Text("Amount must be greater than 0", color = ExpenseRed) }
@@ -329,7 +337,7 @@ fun AddBorrowedSheet(
                         if (splitAmountEach > 0) {
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "↳ Each share: $currencySymbol${"%.2f".format(splitAmountEach)} ($splitCount parts)",
+                                text = "↳ Each share: $currencySymbol${"%.2f".format(Locale.US, splitAmountEach)} ($splitCount parts)",
                                 color = IncomeGreen,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -373,7 +381,7 @@ fun AddBorrowedSheet(
                         }
                         val splitSummary = if (isSplit) {
                             if (customSplitDetails.isNotBlank()) customSplitDetails
-                            else "$splitCount parts ($currencySymbol${"%.2f".format(splitAmountEach)} each)"
+                            else "$splitCount parts ($currencySymbol${"%.2f".format(Locale.US, splitAmountEach)} each)"
                         } else ""
 
                         onSave(

@@ -33,7 +33,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import com.moneytracker.app.model.BankAccountEntity
+import com.moneytracker.app.ui.components.DateFilterBar
+import com.moneytracker.app.util.RecurringPaymentState
+import com.moneytracker.app.util.RecurringScheduleHelper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,13 +91,19 @@ fun DashboardScreen(
     currencySymbol: String,
     onNavigateToCards: () -> Unit,
     onNavigateToRecurring: () -> Unit,
+    onNavigateToMessages: () -> Unit = {},
     onQuickAddExpense: () -> Unit,
     onQuickAddIncome: () -> Unit,
     onAddBorrowed: () -> Unit = {},
-    onReceiveRepayment: (BorrowedItemEntity, Double) -> Unit = { _, _ -> },
+    onReceiveRepayment: (BorrowedItemEntity, Double, BankAccountEntity?) -> Unit = { _, _, _ -> },
     onOpenSettings: () -> Unit = {},
     onExportExcel: () -> Unit = {},
     onSelectBankFilter: (Long?) -> Unit = {},
+    onPreviousMonth: () -> Unit = {},
+    onNextMonth: () -> Unit = {},
+    onSelectMonthOffset: (Int) -> Unit = {},
+    onSelectCustomRange: (Long, Long) -> Unit = { _, _ -> },
+    onSelectAllTime: () -> Unit = {},
     onEditTransaction: (TransactionEntity) -> Unit = {},
     onDeleteTransaction: (TransactionEntity) -> Unit = {},
     onEditBorrowedItem: (BorrowedItemEntity) -> Unit = {},
@@ -102,9 +114,9 @@ fun DashboardScreen(
 
     var receivingItem by remember { mutableStateOf<BorrowedItemEntity?>(null) }
     var receiveAmountInput by remember { mutableStateOf("") }
+    var receiveBankId by remember { mutableStateOf<Long?>(null) }
 
-    // Transaction Edit & Delete Dialog States
-    var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    // Transaction Delete Dialog State
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
     // Borrowed Edit & Delete Dialog States
@@ -149,6 +161,39 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box {
+                        IconButton(
+                            onClick = onNavigateToMessages,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(SurfaceElevated, CircleShape)
+                                .border(1.dp, BorderDark, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MarkEmailUnread,
+                                contentDescription = "New Messages",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        if (state.pendingSmsCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(16.dp)
+                                    .background(ExpenseRed, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${state.pendingSmsCount.coerceAtMost(9)}",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
                     IconButton(
                         onClick = onExportExcel,
                         modifier = Modifier
@@ -332,6 +377,83 @@ fun DashboardScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Date Range / Month Filter Bar
+        item {
+            Spacer(modifier = Modifier.height(14.dp))
+            DateFilterBar(
+                currentFilter = state.dateFilter,
+                onPreviousMonth = onPreviousMonth,
+                onNextMonth = onNextMonth,
+                onSelectMonthOffset = onSelectMonthOffset,
+                onSelectCustomRange = onSelectCustomRange,
+                onSelectAllTime = onSelectAllTime,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+        }
+
+        // Quick 1-Click New Messages & Overdue Recurring Alert Strip
+        if (state.pendingSmsCount > 0 || state.overdueRecurringCount > 0) {
+            item {
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.pendingSmsCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF0F2647))
+                                .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .clickable { onNavigateToMessages() }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.MarkEmailUnread, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "${state.pendingSmsCount} New Bank Message${if (state.pendingSmsCount > 1) "s" else ""} Ready",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text("Review & Add →", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (state.overdueRecurringCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF331117))
+                                .border(1.dp, ExpenseRed.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                .clickable { onNavigateToRecurring() }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "${state.overdueRecurringCount} Overdue Loan / Bill Payment${if (state.overdueRecurringCount > 1) "s" else ""}",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text("Pay Now →", color = ExpenseRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -860,10 +982,11 @@ fun DashboardScreen(
                                 Button(
                                     onClick = {
                                         receivingItem = item
+                                        receiveBankId = state.bankAccounts.firstOrNull()?.id
                                         receiveAmountInput = if (item.isSplit && item.splitCount > 0) {
-                                            "%.2f".format(item.totalAmount / item.splitCount)
+                                            "%.2f".format(Locale.US, item.totalAmount / item.splitCount)
                                         } else {
-                                            item.remainingAmount.toString()
+                                            item.remainingAmount.toBigDecimal().stripTrailingZeros().toPlainString()
                                         }
                                     },
                                     shape = RoundedCornerShape(10.dp),
@@ -913,15 +1036,24 @@ fun DashboardScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(state.upcomingRecurring.take(4)) { item ->
+                    items(state.upcomingRecurring.take(5)) { item ->
                         val isSalary = item.recurringType.isCredit
+                        val recStatus = RecurringScheduleHelper.getStatus(item)
+                        val isOverdue = recStatus.state == RecurringPaymentState.OVERDUE
+                        val isPaid = recStatus.state == RecurringPaymentState.PAID_THIS_MONTH
+                        val borderClr = when {
+                            isOverdue -> ExpenseRed
+                            isPaid -> IncomeGreen
+                            else -> BorderDark
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(SurfaceElevated)
-                                .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
+                                .background(if (isOverdue) Color(0xFF2B1218) else SurfaceElevated)
+                                .border(1.2.dp, borderClr, RoundedCornerShape(16.dp))
+                                .clickable { onNavigateToRecurring() }
                                 .padding(14.dp)
-                                .width(180.dp)
+                                .width(190.dp)
                         ) {
                             Column {
                                 Row(
@@ -929,16 +1061,23 @@ fun DashboardScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = if (isSalary) "🟢 Salary Credit" else "🔴 Loan / EMI",
+                                        text = when {
+                                            isOverdue -> "🔴 OVERDUE"
+                                            isPaid -> "🟢 PAID"
+                                            isSalary -> "🟢 Salary"
+                                            else -> "🔄 Day ${item.dueDayOfMonth}"
+                                        },
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isSalary) IncomeGreen else Color(0xFFF87171)
+                                        color = if (isOverdue) ExpenseRed else if (isPaid || isSalary) IncomeGreen else Color(0xFF94A3B8)
                                     )
-                                    Text(
-                                        text = "Day ${item.dueDayOfMonth}",
-                                        fontSize = 10.sp,
-                                        color = Color(0xFF94A3B8)
-                                    )
+                                    if (item.hasEndDuration && item.totalTenureMonths > 0) {
+                                        Text(
+                                            text = "${item.monthsLeftIncludingCurrent}m left",
+                                            fontSize = 10.sp,
+                                            color = Color(0xFF94A3B8)
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
@@ -951,7 +1090,7 @@ fun DashboardScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "$currencySymbol${formatter.format(item.amount.toLong())}",
-                                    color = if (isSalary) IncomeGreen else Color.White,
+                                    color = if (isSalary) IncomeGreen else if (isOverdue) Color(0xFFFCA5A5) else Color.White,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1017,11 +1156,11 @@ fun DashboardScreen(
                 }
             }
         } else {
-            items(state.recentTransactions) { tx ->
+            items(state.recentTransactions, key = { it.id }) { tx ->
                 TransactionItemRow(
                     tx = tx,
                     currencySymbol = currencySymbol,
-                    onEdit = { editingTx = tx },
+                    onEdit = { onEditTransaction(tx) },
                     onDelete = { deletingTx = tx },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
@@ -1033,7 +1172,8 @@ fun DashboardScreen(
     receivingItem?.let { item ->
         AlertDialog(
             onDismissRequest = { receivingItem = null },
-            title = { Text("Record Repayment") },
+            containerColor = Color(0xFF1E293B),
+            title = { Text("Record Repayment", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
@@ -1041,14 +1181,14 @@ fun DashboardScreen(
                         color = Color(0xFF94A3B8),
                         fontSize = 13.sp
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Remaining balance: $currencySymbol${formatter.format(item.remainingAmount.toLong())}",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = receiveAmountInput,
                         onValueChange = { receiveAmountInput = it },
@@ -1056,14 +1196,29 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    if (state.bankAccounts.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Deposit to Bank Account:", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(state.bankAccounts) { bank ->
+                                FilterChip(
+                                    selected = receiveBankId == bank.id,
+                                    onClick = { receiveBankId = if (receiveBankId == bank.id) null else bank.id },
+                                    label = { Text(bank.bankName, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val parsed = receiveAmountInput.toDoubleOrNull() ?: 0.0
+                        val parsed = receiveAmountInput.replace(",", "").trim().toDoubleOrNull() ?: 0.0
                         if (parsed > 0) {
-                            onReceiveRepayment(item, parsed)
+                            val chosenBank = state.bankAccounts.find { it.id == receiveBankId }
+                            onReceiveRepayment(item, parsed, chosenBank)
                         }
                         receivingItem = null
                     },
@@ -1076,18 +1231,6 @@ fun DashboardScreen(
                 TextButton(onClick = { receivingItem = null }) {
                     Text("Cancel")
                 }
-            }
-        )
-    }
-
-    // Edit Transaction Dialog
-    editingTx?.let { tx ->
-        EditTransactionDialog(
-            tx = tx,
-            onDismiss = { editingTx = null },
-            onSave = { updated ->
-                onEditTransaction(updated)
-                editingTx = null
             }
         )
     }
@@ -1178,6 +1321,17 @@ fun TransactionItemRow(
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
     val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     val isExpense = tx.type == TransactionType.EXPENSE
+    val isTransfer = tx.type == TransactionType.TRANSFER
+    val amountColor = when {
+        isExpense -> ExpenseRed
+        isTransfer -> Color(0xFF38BDF8)
+        else -> IncomeGreen
+    }
+    val amountPrefix = when {
+        isExpense -> "-"
+        isTransfer -> "⇄"
+        else -> "+"
+    }
 
     Row(
         modifier = modifier
@@ -1235,8 +1389,8 @@ fun TransactionItemRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "${if (isExpense) "-" else "+"}$currencySymbol${formatter.format(tx.amount.toLong())}",
-                color = if (isExpense) ExpenseRed else IncomeGreen,
+                text = "$amountPrefix$currencySymbol${formatter.format(tx.amount.toLong())}",
+                color = amountColor,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )

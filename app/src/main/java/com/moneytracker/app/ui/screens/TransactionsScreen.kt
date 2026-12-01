@@ -1,6 +1,7 @@
 package com.moneytracker.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,44 +44,60 @@ import androidx.compose.ui.unit.sp
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
+import com.moneytracker.app.ui.components.DateFilterBar
+import com.moneytracker.app.ui.theme.BorderDark
 import com.moneytracker.app.ui.theme.ExpenseRed
+import com.moneytracker.app.ui.theme.IncomeGreen
 import com.moneytracker.app.ui.theme.PrimaryNeon
 import com.moneytracker.app.ui.theme.SurfaceDark
+import com.moneytracker.app.ui.theme.SurfaceElevated
+import com.moneytracker.app.util.DateRangeFilter
 import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
 fun TransactionsScreen(
     transactions: List<TransactionEntity>,
+    dateFilter: DateRangeFilter,
     currencySymbol: String,
+    onPreviousMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onSelectMonthOffset: (Int) -> Unit,
+    onSelectCustomRange: (Long, Long) -> Unit,
+    onSelectAllTime: () -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
-    onEditTransaction: (TransactionEntity) -> Unit = {}
+    onEditTransaction: (TransactionEntity) -> Unit
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") }
-
-    var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
-    val filteredList = remember(transactions, searchQuery, selectedFilter) {
+    val filteredList = remember(transactions, dateFilter, searchQuery, selectedFilter) {
         transactions.filter { tx ->
-            val matchesSearch = tx.title.contains(searchQuery, ignoreCase = true) ||
-                    tx.category.displayName.contains(searchQuery, ignoreCase = true) ||
-                    tx.note.contains(searchQuery, ignoreCase = true)
+            val matchesDate = tx.dateMillis in dateFilter.startMillis..dateFilter.endMillis
+            val matchesSearch = searchQuery.isBlank() ||
+                tx.title.contains(searchQuery, ignoreCase = true) ||
+                tx.category.displayName.contains(searchQuery, ignoreCase = true) ||
+                tx.note.contains(searchQuery, ignoreCase = true) ||
+                (tx.bankName?.contains(searchQuery, ignoreCase = true) == true)
 
             val matchesFilter = when (selectedFilter) {
                 "EXPENSE" -> tx.type == TransactionType.EXPENSE
                 "INCOME" -> tx.type == TransactionType.INCOME
+                "TRANSFER" -> tx.type == TransactionType.TRANSFER
                 "CREDIT_CARD" -> tx.paymentMethod == PaymentMethod.CREDIT_CARD
                 "UPI" -> tx.paymentMethod == PaymentMethod.UPI
                 "CASH" -> tx.paymentMethod == PaymentMethod.CASH
                 else -> true
             }
 
-            matchesSearch && matchesFilter
+            matchesDate && matchesSearch && matchesFilter
         }
     }
+
+    val totalIn = filteredList.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+    val totalOut = filteredList.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
 
     LazyColumn(
         modifier = Modifier
@@ -87,7 +105,7 @@ fun TransactionsScreen(
             .background(SurfaceDark),
         contentPadding = PaddingValues(bottom = 96.dp)
     ) {
-        // Header
+        // Header + Date Picker + Search + Filter Chips
         item {
             Column(
                 modifier = Modifier
@@ -107,13 +125,58 @@ fun TransactionsScreen(
                     fontWeight = FontWeight.Bold
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                DateFilterBar(
+                    currentFilter = dateFilter,
+                    onPreviousMonth = onPreviousMonth,
+                    onNextMonth = onNextMonth,
+                    onSelectMonthOffset = onSelectMonthOffset,
+                    onSelectCustomRange = onSelectCustomRange,
+                    onSelectAllTime = onSelectAllTime
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Period Summary Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceElevated)
+                        .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${filteredList.size} entries",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "+$currencySymbol${formatter.format(totalIn.toLong())}",
+                            color = IncomeGreen,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "-$currencySymbol${formatter.format(totalOut.toLong())}",
+                            color = ExpenseRed,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Search Bar
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search by title, note, category...") },
+                    placeholder = { Text("Search by title, bank, note, category...") },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF94A3B8))
                     },
@@ -125,7 +188,8 @@ fun TransactionsScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    singleLine = true
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -137,7 +201,8 @@ fun TransactionsScreen(
                     "INCOME" to "Income",
                     "CREDIT_CARD" to "💳 Credit Cards",
                     "UPI" to "📱 UPI",
-                    "CASH" to "💵 Cash"
+                    "CASH" to "💵 Cash",
+                    "TRANSFER" to "⇄ Settlements"
                 )
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -164,32 +229,24 @@ fun TransactionsScreen(
                         .padding(horizontal = 20.dp, vertical = 32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No transactions match your search.", color = Color(0xFF64748B), fontSize = 14.sp)
+                    Text(
+                        text = "No transactions found for ${dateFilter.label}.",
+                        color = Color(0xFF64748B),
+                        fontSize = 14.sp
+                    )
                 }
             }
         } else {
-            items(filteredList) { tx ->
+            items(filteredList, key = { it.id }) { tx ->
                 TransactionItemRow(
                     tx = tx,
                     currencySymbol = currencySymbol,
-                    onEdit = { editingTx = tx },
+                    onEdit = { onEditTransaction(tx) },
                     onDelete = { deletingTx = tx },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
             }
         }
-    }
-
-    // Edit Transaction Dialog
-    editingTx?.let { tx ->
-        EditTransactionDialog(
-            tx = tx,
-            onDismiss = { editingTx = null },
-            onSave = { updated ->
-                onEditTransaction(updated)
-                editingTx = null
-            }
-        )
     }
 
     // Delete Confirmation Dialog
@@ -200,7 +257,7 @@ fun TransactionsScreen(
             title = { Text("Delete Transaction?", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Are you sure you want to delete \"${tx.title}\" (${if (tx.type == TransactionType.EXPENSE) "-" else "+"}$currencySymbol${formatter.format(tx.amount.toLong())})?",
+                    "Are you sure you want to delete \"${tx.title}\" (${if (tx.type == TransactionType.EXPENSE) "-" else "+"}$currencySymbol${formatter.format(tx.amount.toLong())})? All linked balances, loans, and card totals will update automatically.",
                     color = Color(0xFFCBD5E1)
                 )
             },

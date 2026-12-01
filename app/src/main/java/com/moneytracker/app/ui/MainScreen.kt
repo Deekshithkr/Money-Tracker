@@ -14,9 +14,12 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -25,6 +28,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,18 +40,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moneytracker.app.model.ProcessedSmsEntity
+import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
+import com.moneytracker.app.sync.GoogleAuthDriveHelper
 import com.moneytracker.app.ui.screens.AddBorrowedSheet
 import com.moneytracker.app.ui.screens.AddTransactionSheet
 import com.moneytracker.app.ui.screens.AnalyticsScreen
 import com.moneytracker.app.ui.screens.CreditCardScreen
 import com.moneytracker.app.ui.screens.DashboardScreen
+import com.moneytracker.app.ui.screens.MessagesScreen
 import com.moneytracker.app.ui.screens.RecurringScreen
 import com.moneytracker.app.ui.screens.SettingsScreen
 import com.moneytracker.app.ui.screens.TransactionsScreen
 import com.moneytracker.app.ui.theme.BgDark
+import com.moneytracker.app.ui.theme.ExpenseRed
 import com.moneytracker.app.ui.theme.PrimaryNeon
 import com.moneytracker.app.ui.theme.SurfaceDark
 
@@ -56,37 +66,44 @@ sealed class Screen(val title: String, val icon: ImageVector, val index: Int) {
     object Analytics : Screen("Analytics", Icons.Default.PieChart, 1)
     object CreditCards : Screen("Cards", Icons.Default.CreditCard, 2)
     object Recurring : Screen("Recurring", Icons.Default.Sync, 3)
-    object History : Screen("History", Icons.AutoMirrored.Filled.ReceiptLong, 4)
-    object Settings : Screen("Settings", Icons.Default.Settings, 5)
+    object Messages : Screen("Messages", Icons.Default.MarkEmailUnread, 4)
+    object History : Screen("History", Icons.AutoMirrored.Filled.ReceiptLong, 5)
+    object Settings : Screen("Settings", Icons.Default.Home, 6)
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(viewModel: MainViewModel) {
+fun MainScreen(
+    viewModel: MainViewModel,
+    onBeforeExternalActivity: () -> Unit = {}
+) {
     val context = LocalContext.current
     val dashboardState by viewModel.dashboardState.collectAsState()
     val allTransactions by viewModel.allTransactions.collectAsState()
     val currencySymbol by viewModel.currencySymbol.collectAsState()
+    val isScanningSms by viewModel.isScanningSms.collectAsState()
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var showAddSheet by remember { mutableStateOf(false) }
     var showAddBorrowedSheet by remember { mutableStateOf(false) }
     var defaultSheetType by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
+    var prefillSmsForAdd by remember { mutableStateOf<ProcessedSmsEntity?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        val saved = com.moneytracker.app.sync.GoogleAuthDriveHelper.getUserProfile(context)
+    LaunchedEffect(Unit) {
+        val saved = GoogleAuthDriveHelper.getUserProfile(context)
         if (saved.isSignedIn) {
             viewModel.setUserProfile(saved)
         }
     }
 
-    val screens = listOf(
+    val bottomTabs = listOf(
         Screen.Dashboard,
         Screen.Analytics,
         Screen.CreditCards,
         Screen.Recurring,
-        Screen.History,
-        Screen.Settings
+        Screen.Messages,
+        Screen.History
     )
 
     Scaffold(
@@ -96,21 +113,42 @@ fun MainScreen(viewModel: MainViewModel) {
                 containerColor = SurfaceDark,
                 tonalElevation = 8.dp
             ) {
-                screens.forEach { screen ->
+                bottomTabs.forEach { screen ->
                     val isSelected = selectedTabIndex == screen.index
                     NavigationBarItem(
                         selected = isSelected,
                         onClick = { selectedTabIndex = screen.index },
                         icon = {
-                            Icon(
-                                imageVector = screen.icon,
-                                contentDescription = screen.title
-                            )
+                            val badgeCount = when (screen) {
+                                Screen.Messages -> dashboardState.pendingSmsCount
+                                Screen.Recurring -> dashboardState.overdueRecurringCount
+                                else -> 0
+                            }
+                            if (badgeCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(containerColor = ExpenseRed) {
+                                            Text(
+                                                text = if (badgeCount > 9) "9+" else "$badgeCount",
+                                                color = Color.White,
+                                                fontSize = 9.sp
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(imageVector = screen.icon, contentDescription = screen.title)
+                                }
+                            } else {
+                                Icon(imageVector = screen.icon, contentDescription = screen.title)
+                            }
                         },
                         label = {
                             Text(
                                 text = screen.title,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                             )
                         },
@@ -126,9 +164,11 @@ fun MainScreen(viewModel: MainViewModel) {
             }
         },
         floatingActionButton = {
-            if (selectedTabIndex != 5) {
+            if (selectedTabIndex != 6 && selectedTabIndex != 4) {
                 FloatingActionButton(
                     onClick = {
+                        editingTransaction = null
+                        prefillSmsForAdd = null
                         defaultSheetType = TransactionType.EXPENSE
                         showAddSheet = true
                     },
@@ -161,47 +201,95 @@ fun MainScreen(viewModel: MainViewModel) {
                         currencySymbol = currencySymbol,
                         onNavigateToCards = { selectedTabIndex = 2 },
                         onNavigateToRecurring = { selectedTabIndex = 3 },
+                        onNavigateToMessages = { selectedTabIndex = 4 },
                         onQuickAddExpense = {
+                            editingTransaction = null
+                            prefillSmsForAdd = null
                             defaultSheetType = TransactionType.EXPENSE
                             showAddSheet = true
                         },
                         onQuickAddIncome = {
+                            editingTransaction = null
+                            prefillSmsForAdd = null
                             defaultSheetType = TransactionType.INCOME
                             showAddSheet = true
                         },
                         onAddBorrowed = {
                             showAddBorrowedSheet = true
                         },
-                        onReceiveRepayment = { item, amt ->
-                            viewModel.recordBorrowedRepayment(item, amt)
+                        onReceiveRepayment = { item, amt, bank ->
+                            viewModel.recordBorrowedRepayment(
+                                item = item,
+                                amountReceived = amt,
+                                bankAccountId = bank?.id,
+                                bankName = bank?.bankName
+                            )
                         },
-                        onOpenSettings = { selectedTabIndex = 5 },
-                        onExportExcel = { viewModel.exportToExcel(context) },
+                        onOpenSettings = { selectedTabIndex = 6 },
+                        onExportExcel = {
+                            onBeforeExternalActivity()
+                            viewModel.exportToExcel(context)
+                        },
                         onSelectBankFilter = { bankId -> viewModel.selectBankFilter(bankId) },
-                        onEditTransaction = { tx -> viewModel.updateTransaction(tx) },
+                        onPreviousMonth = { viewModel.goToPreviousMonth() },
+                        onNextMonth = { viewModel.goToNextMonth() },
+                        onSelectMonthOffset = { offset -> viewModel.selectMonthOffset(offset) },
+                        onSelectCustomRange = { from, to -> viewModel.selectCustomDateRange(from, to) },
+                        onSelectAllTime = { viewModel.selectAllTime() },
+                        onEditTransaction = { tx ->
+                            prefillSmsForAdd = null
+                            editingTransaction = tx
+                            showAddSheet = true
+                        },
                         onDeleteTransaction = { tx -> viewModel.deleteTransaction(tx) },
                         onEditBorrowedItem = { item -> viewModel.updateBorrowedItem(item) },
                         onDeleteBorrowedItem = { item -> viewModel.deleteBorrowedItem(item) }
                     )
                     1 -> AnalyticsScreen(
                         state = dashboardState,
-                        currencySymbol = currencySymbol
+                        currencySymbol = currencySymbol,
+                        onPreviousMonth = { viewModel.goToPreviousMonth() },
+                        onNextMonth = { viewModel.goToNextMonth() },
+                        onSelectMonthOffset = { offset -> viewModel.selectMonthOffset(offset) },
+                        onSelectCustomRange = { from, to -> viewModel.selectCustomDateRange(from, to) },
+                        onSelectAllTime = { viewModel.selectAllTime() },
+                        onSelectBankFilter = { bankId -> viewModel.selectBankFilter(bankId) }
                     )
                     2 -> CreditCardScreen(
                         state = dashboardState,
                         currencySymbol = currencySymbol,
-                        onSettleCard = { card, amt ->
-                            viewModel.settleCreditCard(card, amt)
+                        onSettleCard = { card, amt, bank ->
+                            viewModel.settleCreditCard(card, amt, bank?.id, bank?.bankName)
                         },
                         onAddNewCard = { card ->
                             viewModel.addCreditCard(card)
-                        }
+                        },
+                        onDeleteCard = { card ->
+                            viewModel.deleteCreditCard(card)
+                        },
+                        onEditTransaction = { tx ->
+                            prefillSmsForAdd = null
+                            editingTransaction = tx
+                            showAddSheet = true
+                        },
+                        onDeleteTransaction = { tx ->
+                            viewModel.deleteTransaction(tx)
+                        },
+                        onPreviousMonth = { viewModel.goToPreviousMonth() },
+                        onNextMonth = { viewModel.goToNextMonth() },
+                        onSelectMonthOffset = { offset -> viewModel.selectMonthOffset(offset) },
+                        onSelectCustomRange = { from, to -> viewModel.selectCustomDateRange(from, to) },
+                        onSelectAllTime = { viewModel.selectAllTime() }
                     )
                     3 -> RecurringScreen(
                         state = dashboardState,
                         currencySymbol = currencySymbol,
-                        onRecordLoanPayment = { loan ->
-                            viewModel.recordLoanPayment(loan)
+                        onRecordLoanPayment = { item, bank ->
+                            viewModel.markRecurringPaid(
+                                item = item,
+                                bankAccountId = bank?.id ?: item.linkedBankAccountId,
+                                bankName = bank?.bankName
+                            )
                         },
                         onAddRecurringItem = { item ->
                             viewModel.addRecurringItem(item)
@@ -213,18 +301,45 @@ fun MainScreen(viewModel: MainViewModel) {
                             viewModel.deleteRecurringItem(item)
                         }
                     )
-                    4 -> TransactionsScreen(
-                        transactions = allTransactions,
+                    4 -> MessagesScreen(
+                        smsMessages = dashboardState.visibleSmsMessages,
+                        isScanning = isScanningSms,
                         currencySymbol = currencySymbol,
+                        onScanInbox = { viewModel.scanSmsMessages(context) },
+                        onAddFromSms = { sms ->
+                            editingTransaction = null
+                            prefillSmsForAdd = sms
+                            showAddSheet = true
+                        },
+                        onDismissSms = { sms ->
+                            viewModel.dismissSms(sms)
+                        },
+                        onParseManualSms = { sender, body, onDone ->
+                            viewModel.parseAndSaveManualSms(sender, body, onDone)
+                        },
+                        onBeforeSystemPrompt = onBeforeExternalActivity
+                    )
+                    5 -> TransactionsScreen(
+                        transactions = allTransactions,
+                        dateFilter = dashboardState.dateFilter,
+                        currencySymbol = currencySymbol,
+                        onPreviousMonth = { viewModel.goToPreviousMonth() },
+                        onNextMonth = { viewModel.goToNextMonth() },
+                        onSelectMonthOffset = { offset -> viewModel.selectMonthOffset(offset) },
+                        onSelectCustomRange = { from, to -> viewModel.selectCustomDateRange(from, to) },
+                        onSelectAllTime = { viewModel.selectAllTime() },
                         onDeleteTransaction = { tx ->
                             viewModel.deleteTransaction(tx)
                         },
                         onEditTransaction = { tx ->
-                            viewModel.updateTransaction(tx)
+                            prefillSmsForAdd = null
+                            editingTransaction = tx
+                            showAddSheet = true
                         }
                     )
-                    5 -> SettingsScreen(
-                        viewModel = viewModel
+                    6 -> SettingsScreen(
+                        viewModel = viewModel,
+                        onBeforeExternalActivity = onBeforeExternalActivity
                     )
                 }
             }
@@ -237,20 +352,45 @@ fun MainScreen(viewModel: MainViewModel) {
             bankAccounts = dashboardState.bankAccounts,
             currencySymbol = currencySymbol,
             defaultType = defaultSheetType,
-            onDismiss = { showAddSheet = false },
-            onSave = { title, amount, type, category, paymentMethod, cardId, bankId, bankName, note, dateMillis ->
-                viewModel.addTransaction(
-                    title = title,
-                    amount = amount,
-                    type = type,
-                    category = category,
-                    paymentMethod = paymentMethod,
-                    creditCardId = cardId,
-                    bankAccountId = bankId,
-                    bankName = bankName,
-                    note = note,
-                    dateMillis = dateMillis
-                )
+            editingTransaction = editingTransaction,
+            prefillSms = prefillSmsForAdd,
+            onDismiss = {
+                showAddSheet = false
+                editingTransaction = null
+                prefillSmsForAdd = null
+            },
+            onSave = { title, amount, type, category, paymentMethod, cardId, bankId, bankName, note, dateMillis, smsHash ->
+                val existing = editingTransaction
+                if (existing != null) {
+                    viewModel.updateTransaction(
+                        existing.copy(
+                            title = title,
+                            amount = amount,
+                            type = type,
+                            category = category,
+                            paymentMethod = paymentMethod,
+                            creditCardId = cardId,
+                            bankAccountId = bankId,
+                            bankName = bankName,
+                            note = note,
+                            dateMillis = dateMillis
+                        )
+                    )
+                } else {
+                    viewModel.addTransaction(
+                        title = title,
+                        amount = amount,
+                        type = type,
+                        category = category,
+                        paymentMethod = paymentMethod,
+                        creditCardId = cardId,
+                        bankAccountId = bankId,
+                        bankName = bankName,
+                        note = note,
+                        dateMillis = dateMillis,
+                        smsHash = smsHash
+                    )
+                }
             }
         )
     }

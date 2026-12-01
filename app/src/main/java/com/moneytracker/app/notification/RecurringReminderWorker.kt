@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.moneytracker.app.MainActivity
 import com.moneytracker.app.MoneyTrackerApp
+import com.moneytracker.app.R
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
@@ -110,7 +111,7 @@ class RecurringReminderWorker(
 
             val formattedAmount = "₹%,.0f".format(amount)
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_notification_wallet)
                 .setContentTitle("Bill Due Reminder: $formattedAmount for $title")
                 .setContentText("Payment is due $timingText via $paymentMethod. Keep funds ready!")
                 .setStyle(

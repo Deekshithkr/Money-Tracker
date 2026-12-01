@@ -5,8 +5,12 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.TransactionEntity
 import kotlinx.coroutines.CoroutineScope
@@ -17,9 +21,10 @@ import kotlinx.coroutines.CoroutineScope
         CreditCardEntity::class,
         RecurringItemEntity::class,
         BorrowedItemEntity::class,
-        com.moneytracker.app.model.BankAccountEntity::class
+        BankAccountEntity::class,
+        ProcessedSmsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -29,6 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recurringDao(): RecurringDao
     abstract fun borrowedDao(): BorrowedDao
     abstract fun bankAccountDao(): BankAccountDao
+    abstract fun processedSmsDao(): ProcessedSmsDao
 
     suspend fun clearAllData() {
         transactionDao().deleteAll()
@@ -36,11 +42,41 @@ abstract class AppDatabase : RoomDatabase() {
         recurringDao().deleteAll()
         borrowedDao().deleteAll()
         bankAccountDao().deleteAll()
+        processedSmsDao().deleteAll()
     }
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN borrowedItemId INTEGER")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN smsHash TEXT")
+                db.execSQL("ALTER TABLE recurring_items ADD COLUMN linkedBankAccountId INTEGER")
+                db.execSQL("ALTER TABLE recurring_items ADD COLUMN hasEndDuration INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE recurring_items ADD COLUMN lastPaidMillis INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS processed_sms (
+                        smsHash TEXT NOT NULL PRIMARY KEY,
+                        sender TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        dateMillis INTEGER NOT NULL,
+                        parsedAmount REAL NOT NULL,
+                        detectedType TEXT NOT NULL,
+                        detectedMethod TEXT NOT NULL,
+                        detectedMerchant TEXT NOT NULL,
+                        detectedBankName TEXT,
+                        detectedCardLast4 TEXT,
+                        isAdded INTEGER NOT NULL,
+                        isDismissed INTEGER NOT NULL,
+                        linkedTransactionId INTEGER
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -49,8 +85,9 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "money_tracker_database"
                 )
-                .fallbackToDestructiveMigration()
-                .build()
+                    .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

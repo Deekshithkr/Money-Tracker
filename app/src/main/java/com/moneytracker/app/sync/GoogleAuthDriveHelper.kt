@@ -38,6 +38,14 @@ data class UserProfile(
     val photoUrl: String = ""
 )
 
+data class UserDataSnapshot(
+    val transactions: List<TransactionEntity> = emptyList(),
+    val bankAccounts: List<BankAccountEntity> = emptyList(),
+    val creditCards: List<CreditCardEntity> = emptyList(),
+    val recurringItems: List<RecurringItemEntity> = emptyList(),
+    val borrowedItems: List<BorrowedItemEntity> = emptyList()
+)
+
 object GoogleAuthDriveHelper {
     private const val PREFS_NAME = "money_tracker_user_prefs"
     private const val KEY_SIGNED_IN = "is_signed_in"
@@ -62,16 +70,6 @@ object GoogleAuthDriveHelper {
             .putString(KEY_NAME, account.displayName ?: "")
             .putString(KEY_EMAIL, account.email ?: "")
             .putString(KEY_PHOTO, account.photoUrl?.toString() ?: "")
-            .apply()
-    }
-
-    fun saveManualUser(context: Context, name: String, email: String) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_SIGNED_IN, true)
-            .putString(KEY_NAME, name.trim())
-            .putString(KEY_EMAIL, email.trim())
-            .putString(KEY_PHOTO, "")
             .apply()
     }
 
@@ -127,19 +125,18 @@ object GoogleAuthDriveHelper {
             .apply()
     }
 
-    fun createBackupJsonFile(
-        context: Context,
+    fun buildBackupJsonString(
         transactions: List<TransactionEntity>,
         bankAccounts: List<BankAccountEntity>,
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
         borrowedItems: List<BorrowedItemEntity>
-    ): File? {
+    ): String {
         val root = JSONObject()
         val now = System.currentTimeMillis()
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(now))
 
-        root.put("version", 3)
+        root.put("version", 4)
         root.put("app", "MoneyTracker")
         root.put("backupDate", dateStr)
         root.put("timestamp", now)
@@ -159,6 +156,10 @@ object GoogleAuthDriveHelper {
             obj.put("creditCardId", tx.creditCardId ?: JSONObject.NULL)
             obj.put("dateMillis", tx.dateMillis)
             obj.put("note", tx.note)
+            obj.put("isRecurring", tx.isRecurring)
+            obj.put("recurringItemId", tx.recurringItemId ?: JSONObject.NULL)
+            obj.put("borrowedItemId", tx.borrowedItemId ?: JSONObject.NULL)
+            obj.put("smsHash", tx.smsHash ?: JSONObject.NULL)
             txArr.put(obj)
         }
         root.put("transactions", txArr)
@@ -208,10 +209,15 @@ object GoogleAuthDriveHelper {
             obj.put("defaultPaymentMethod", rec.defaultPaymentMethod.name)
             obj.put("isActive", rec.isActive)
             obj.put("isLoan", rec.isLoan)
+            obj.put("hasEndDuration", rec.hasEndDuration)
             obj.put("totalTenureMonths", rec.totalTenureMonths)
             obj.put("paidTenureMonths", rec.paidTenureMonths)
+            obj.put("originalLoanAmount", rec.originalLoanAmount)
             obj.put("interestRatePercent", rec.interestRatePercent)
             obj.put("nextDueDateMillis", rec.nextDueDateMillis)
+            obj.put("lastPaidMillis", rec.lastPaidMillis ?: JSONObject.NULL)
+            obj.put("linkedBankAccountId", rec.linkedBankAccountId ?: JSONObject.NULL)
+            obj.put("linkedCreditCardId", rec.linkedCreditCardId ?: JSONObject.NULL)
             recArr.put(obj)
         }
         root.put("recurringItems", recArr)
@@ -234,12 +240,47 @@ object GoogleAuthDriveHelper {
             borrowedArr.put(obj)
         }
         root.put("borrowedItems", borrowedArr)
+        return root.toString(2)
+    }
 
+    fun saveBackupToUri(
+        context: Context,
+        uri: Uri,
+        transactions: List<TransactionEntity>,
+        bankAccounts: List<BankAccountEntity>,
+        creditCards: List<CreditCardEntity>,
+        recurringItems: List<RecurringItemEntity>,
+        borrowedItems: List<BorrowedItemEntity>
+    ): Boolean {
+        return try {
+            val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems)
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: return false
+            setLastDriveBackupTime(context, System.currentTimeMillis())
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    fun createBackupJsonFile(
+        context: Context,
+        transactions: List<TransactionEntity>,
+        bankAccounts: List<BankAccountEntity>,
+        creditCards: List<CreditCardEntity>,
+        recurringItems: List<RecurringItemEntity>,
+        borrowedItems: List<BorrowedItemEntity>
+    ): File? {
+        val now = System.currentTimeMillis()
+        val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems)
         val timestampStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date(now))
         val file = File(context.cacheDir, "MoneyTracker_Backup_$timestampStr.json")
         return try {
             FileOutputStream(file).use { fos ->
-                fos.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                fos.write(json.toByteArray(Charsets.UTF_8))
             }
             setLastDriveBackupTime(context, now)
             file
@@ -269,7 +310,11 @@ object GoogleAuthDriveHelper {
                             bankName = if (obj.has("bankName") && !obj.isNull("bankName")) obj.optString("bankName") else null,
                             creditCardId = if (obj.has("creditCardId") && !obj.isNull("creditCardId")) obj.optLong("creditCardId") else null,
                             dateMillis = obj.optLong("dateMillis", System.currentTimeMillis()),
-                            note = obj.optString("note", "")
+                            note = obj.optString("note", ""),
+                            isRecurring = obj.optBoolean("isRecurring", false),
+                            recurringItemId = if (obj.has("recurringItemId") && !obj.isNull("recurringItemId")) obj.optLong("recurringItemId") else null,
+                            borrowedItemId = if (obj.has("borrowedItemId") && !obj.isNull("borrowedItemId")) obj.optLong("borrowedItemId") else null,
+                            smsHash = if (obj.has("smsHash") && !obj.isNull("smsHash")) obj.optString("smsHash") else null
                         )
                     )
                 }
@@ -328,10 +373,15 @@ object GoogleAuthDriveHelper {
                             defaultPaymentMethod = try { PaymentMethod.valueOf(obj.optString("defaultPaymentMethod", "UPI")) } catch (_: Exception) { PaymentMethod.UPI },
                             isActive = obj.optBoolean("isActive", true),
                             isLoan = obj.optBoolean("isLoan", false),
+                            hasEndDuration = obj.optBoolean("hasEndDuration", true),
                             totalTenureMonths = obj.optInt("totalTenureMonths", 0),
                             paidTenureMonths = obj.optInt("paidTenureMonths", 0),
+                            originalLoanAmount = obj.optDouble("originalLoanAmount", 0.0),
                             interestRatePercent = obj.optDouble("interestRatePercent", 0.0),
-                            nextDueDateMillis = obj.optLong("nextDueDateMillis", System.currentTimeMillis())
+                            nextDueDateMillis = obj.optLong("nextDueDateMillis", System.currentTimeMillis()),
+                            lastPaidMillis = if (obj.has("lastPaidMillis") && !obj.isNull("lastPaidMillis")) obj.optLong("lastPaidMillis") else null,
+                            linkedBankAccountId = if (obj.has("linkedBankAccountId") && !obj.isNull("linkedBankAccountId")) obj.optLong("linkedBankAccountId") else null,
+                            linkedCreditCardId = if (obj.has("linkedCreditCardId") && !obj.isNull("linkedCreditCardId")) obj.optLong("linkedCreditCardId") else null
                         )
                     )
                 }
@@ -385,36 +435,41 @@ object GoogleAuthDriveHelper {
         }
     }
 
-    fun launchGoogleDriveBackup(context: Context, backupFile: File) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            backupFile
-        )
+    fun launchGoogleDriveBackup(context: Context, backupFile: File): Boolean {
+        return try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                backupFile
+            )
 
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/json"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Money Tracker Cloud Backup")
-            putExtra(Intent.EXTRA_TEXT, "Money Tracker Google Drive Backup File: ${backupFile.name}")
-            setPackage("com.google.android.apps.docs")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-        try {
-            val chooser = Intent.createChooser(intent, "Backup to Google Drive")
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(chooser)
-        } catch (e: Exception) {
-            val genericIntent = Intent(Intent.ACTION_SEND).apply {
+            val driveIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/json"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Money Tracker Backup")
+                putExtra(Intent.EXTRA_SUBJECT, "Money Tracker Google Drive Backup")
+                putExtra(Intent.EXTRA_TEXT, "Money Tracker Google Drive Backup File: ${backupFile.name}")
+                setPackage("com.google.android.apps.docs")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val fallbackChooser = Intent.createChooser(genericIntent, "Save Backup to Google Drive / Cloud")
-            fallbackChooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(fallbackChooser)
+
+            if (driveIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(driveIntent)
+            } else {
+                val genericIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Money Tracker Backup")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val fallbackChooser = Intent.createChooser(genericIntent, "Save Backup to Google Drive")
+                fallbackChooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(fallbackChooser)
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
         }
     }
 }

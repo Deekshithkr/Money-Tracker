@@ -18,5 +18,7 @@ data class TransactionEntity(
     val dateMillis: Long = System.currentTimeMillis(),
     val note: String = "",
     val isRecurring: Boolean = false,
-    val recurringItemId: Long? = null
+    val recurringItemId: Long? = null,
+    val borrowedItemId: Long? = null,
+    val smsHash: String? = null
 )

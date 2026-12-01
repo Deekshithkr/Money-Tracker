@@ -14,15 +14,22 @@ import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.model.PaymentMethod
+import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
 import com.moneytracker.app.sync.GoogleAuthDriveHelper
-import com.moneytracker.app.sync.MongoDbSyncHelper
 import com.moneytracker.app.sync.UserDataSnapshot
 import com.moneytracker.app.sync.UserProfile
 import com.moneytracker.app.ui.components.MonthTrendData
+import com.moneytracker.app.util.DateFilterType
+import com.moneytracker.app.util.DateRangeFilter
+import com.moneytracker.app.util.DateRangeHelper
 import com.moneytracker.app.util.ExcelExportHelper
+import com.moneytracker.app.util.RecurringPaymentState
+import com.moneytracker.app.util.RecurringScheduleHelper
+import com.moneytracker.app.util.SmsTransactionParser
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 data class BankCashFlow(
@@ -43,42 +51,56 @@ data class BankCashFlow(
 
 data class DashboardUiState(
     val selectedBankId: Long? = null,
+    val dateFilter: DateRangeFilter = DateRangeHelper.monthRange(0),
     val totalBalance: Double = 0.0,
     val combinedBalance: Double = 0.0,
     val monthlyIncome: Double = 0.0,
     val monthlyExpense: Double = 0.0,
+    val previousPeriodExpense: Double = 0.0,
     val monthlyCreditCardSpend: Double = 0.0,
+    val periodTransactions: List<TransactionEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
     val creditCards: List<CreditCardEntity> = emptyList(),
     val bankAccounts: List<BankAccountEntity> = emptyList(),
     val bankCashFlows: List<BankCashFlow> = emptyList(),
     val cardSpendMap: Map<Long, Double> = emptyMap(),
+    val cardOutstandingMap: Map<Long, Double> = emptyMap(),
     val upcomingRecurring: List<RecurringItemEntity> = emptyList(),
+    val allRecurringItems: List<RecurringItemEntity> = emptyList(),
     val activeLoans: List<RecurringItemEntity> = emptyList(),
     val nonLoanRecurring: List<RecurringItemEntity> = emptyList(),
+    val overdueRecurringCount: Int = 0,
     val categoryBreakdown: List<CategorySpend> = emptyList(),
     val paymentBreakdown: List<PaymentMethodSpend> = emptyList(),
     val trendData: List<MonthTrendData> = emptyList(),
     val borrowedItems: List<BorrowedItemEntity> = emptyList(),
-    val totalBorrowedPending: Double = 0.0
+    val totalBorrowedPending: Double = 0.0,
+    val visibleSmsMessages: List<ProcessedSmsEntity> = emptyList(),
+    val pendingSmsCount: Int = 0
 )
 
 private data class CoreData(
-    val recents: List<TransactionEntity>,
     val cards: List<CreditCardEntity>,
-    val recurring: List<RecurringItemEntity>,
+    val activeRecurring: List<RecurringItemEntity>,
+    val allRecurring: List<RecurringItemEntity>,
     val banks: List<BankAccountEntity>
 )
 
 private data class ExtraData(
     val loans: List<RecurringItemEntity>,
+    val nonLoanRecurring: List<RecurringItemEntity>,
     val allTx: List<TransactionEntity>,
-    val borrowed: List<BorrowedItemEntity>
+    val borrowed: List<BorrowedItemEntity>,
+    val smsList: List<ProcessedSmsEntity>
 )
 
 class MainViewModel(
     private val repository: MoneyTrackerRepository
 ) : ViewModel() {
+
+    private val safeHandler = CoroutineExceptionHandler { _, throwable ->
+        throwable.printStackTrace()
+    }
 
     private val _currencySymbol = MutableStateFlow("₹")
     val currencySymbol: StateFlow<String> = _currencySymbol.asStateFlow()
@@ -86,8 +108,11 @@ class MainViewModel(
     private val _selectedBankFilterId = MutableStateFlow<Long?>(null)
     val selectedBankFilterId: StateFlow<Long?> = _selectedBankFilterId.asStateFlow()
 
-    // Filter time range: Default current month
-    private val currentMonthRange = getMonthTimeRange(0)
+    private val _dateFilter = MutableStateFlow(DateRangeHelper.monthRange(0))
+    val dateFilter: StateFlow<DateRangeFilter> = _dateFilter.asStateFlow()
+
+    private val _isScanningSms = MutableStateFlow(false)
+    val isScanningSms: StateFlow<Boolean> = _isScanningSms.asStateFlow()
 
     val allTransactions: StateFlow<List<TransactionEntity>> = repository.allTransactions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -101,6 +126,9 @@ class MainViewModel(
     val activeRecurringItems: StateFlow<List<RecurringItemEntity>> = repository.activeRecurringItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allRecurringItems: StateFlow<List<RecurringItemEntity>> = repository.allRecurringItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val activeLoans: StateFlow<List<RecurringItemEntity>> = repository.activeLoans
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -110,124 +138,209 @@ class MainViewModel(
     val allBorrowedItems: StateFlow<List<BorrowedItemEntity>> = repository.allBorrowedItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val visibleSmsMessages: StateFlow<List<ProcessedSmsEntity>> = repository.visibleSmsMessages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _userProfile = MutableStateFlow(UserProfile())
     val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
-
-    private val _isSyncing = MutableStateFlow(false)
-    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
-
-    private fun currentEmail(): String =
-        _userProfile.value.email.ifBlank { "guest@moneytracker.app" }
 
     fun selectBankFilter(bankId: Long?) {
         _selectedBankFilterId.value = bankId
     }
 
-    // Combined Dashboard state with pure dynamic calculation and bank separation/filter
+    fun selectMonthOffset(monthsBack: Int) {
+        _dateFilter.value = DateRangeHelper.monthRange(monthsBack.coerceAtLeast(0))
+    }
+
+    fun goToPreviousMonth() {
+        val current = _dateFilter.value
+        val nextOffset = if (current.type == DateFilterType.MONTH) current.monthOffset + 1 else 1
+        _dateFilter.value = DateRangeHelper.monthRange(nextOffset)
+    }
+
+    fun goToNextMonth() {
+        val current = _dateFilter.value
+        if (current.type == DateFilterType.MONTH && current.monthOffset > 0) {
+            _dateFilter.value = DateRangeHelper.monthRange(current.monthOffset - 1)
+        } else {
+            _dateFilter.value = DateRangeHelper.monthRange(0)
+        }
+    }
+
+    fun selectCustomDateRange(fromMillis: Long, toMillis: Long) {
+        _dateFilter.value = DateRangeHelper.customRange(fromMillis, toMillis)
+    }
+
+    fun selectAllTime() {
+        _dateFilter.value = DateRangeHelper.allTimeRange()
+    }
+
+    // Combined Dashboard state: updates everywhere whenever transactions, accounts, cards, recurring, SMS, or filters change
     val dashboardState: StateFlow<DashboardUiState> = combine(
         combine(
-            repository.recentTransactions,
             repository.allCreditCards,
             repository.activeRecurringItems,
+            repository.allRecurringItems,
             repository.allBankAccounts
-        ) { recents, cards, recurring, banks ->
-            CoreData(recents, cards, recurring, banks)
+        ) { cards, activeRec, allRec, banks ->
+            CoreData(cards, activeRec, allRec, banks)
         },
         combine(
             repository.activeLoans,
+            repository.nonLoanRecurringItems,
             repository.allTransactions,
-            repository.allBorrowedItems
-        ) { loans, allTx, borrowed ->
-            ExtraData(loans, allTx, borrowed)
+            repository.allBorrowedItems,
+            repository.visibleSmsMessages
+        ) { loans, nonLoans, allTx, borrowed, smsList ->
+            ExtraData(loans, nonLoans, allTx, borrowed, smsList)
         },
-        repository.getCategorySpending(currentMonthRange.first, currentMonthRange.second),
-        repository.getPaymentMethodBreakdown(currentMonthRange.first, currentMonthRange.second),
-        _selectedBankFilterId
-    ) { core, extra, categories, paymentMethods, selectedBankId ->
-        val recents = core.recents
+        _selectedBankFilterId,
+        _dateFilter
+    ) { core, extra, selectedBankId, filter ->
         val cards = core.cards
-        val recurring = core.recurring
+        val activeRecurring = core.activeRecurring
+        val allRecurring = core.allRecurring
         val banks = core.banks
         val loans = extra.loans
+        val nonLoans = extra.nonLoanRecurring
         val allTx = extra.allTx
         val borrowedItems = extra.borrowed
+        val smsList = extra.smsList
 
-        val (start, end) = currentMonthRange
-
-        // Combined calculations (All Banks / Overall)
+        // Combined all-time bank balances
         val combinedIncomeAll = allTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
-        val combinedExpenseAll = allTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+        val combinedExpenseAll = allTx.filter { it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER }.sumOf { it.amount }
         val combinedBalance = if (banks.isNotEmpty()) {
             banks.sumOf { bank ->
                 val inflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-                val outflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+                val outflow = allTx.filter {
+                    it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER)
+                }.sumOf { it.amount }
                 bank.initialBalance + inflow - outflow
             }
         } else {
             combinedIncomeAll - combinedExpenseAll
         }
 
-        // Bank Cash Flows per bank
+        // Transactions within selected date range
+        val rangeStart = filter.startMillis
+        val rangeEnd = filter.endMillis
+        val periodAllTx = allTx.filter { it.dateMillis in rangeStart..rangeEnd }
+
+        // Per-bank cashflows (current balance is always true running balance; inflows/outflows in selected period)
         val bankFlows = banks.map { bank ->
-            val inflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-            val outflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
-            val net = inflow - outflow
+            val allTimeInflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
+            val allTimeOutflow = allTx.filter {
+                it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER)
+            }.sumOf { it.amount }
+
+            val periodInflow = periodAllTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
+            val periodOutflow = periodAllTx.filter {
+                it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER)
+            }.sumOf { it.amount }
+
             BankCashFlow(
                 bank = bank,
-                totalInflow = inflow,
-                totalOutflow = outflow,
-                netCashFlow = net,
-                currentBalance = bank.initialBalance + net
+                totalInflow = periodInflow,
+                totalOutflow = periodOutflow,
+                netCashFlow = periodInflow - periodOutflow,
+                currentBalance = bank.initialBalance + allTimeInflow - allTimeOutflow
             )
         }
 
-        // Filtered calculations if a bank is selected
-        val (displayBalance, monthlyIncome, monthlyExpense, displayRecents) = if (selectedBankId == null) {
-            val mIncome = allTx.filter { it.type == TransactionType.INCOME && it.dateMillis in start..end }.sumOf { it.amount }
-            val mExpense = allTx.filter { it.type == TransactionType.EXPENSE && it.dateMillis in start..end }.sumOf { it.amount }
-            Quad(combinedBalance, mIncome, mExpense, recents)
+        // Apply optional bank filter to period transactions
+        val scopedPeriodTx = if (selectedBankId == null) {
+            periodAllTx
         } else {
-            val selectedFlow = bankFlows.find { it.bank.id == selectedBankId }
-            val bankBal = selectedFlow?.currentBalance ?: 0.0
-            val mIncome = allTx.filter { it.bankAccountId == selectedBankId && it.type == TransactionType.INCOME && it.dateMillis in start..end }.sumOf { it.amount }
-            val mExpense = allTx.filter { it.bankAccountId == selectedBankId && it.type == TransactionType.EXPENSE && it.dateMillis in start..end }.sumOf { it.amount }
-            val bankRecents = recents.filter { it.bankAccountId == selectedBankId }
-            Quad(bankBal, mIncome, mExpense, bankRecents)
+            periodAllTx.filter { it.bankAccountId == selectedBankId }
         }
 
-        val monthlyCCSpend = paymentMethods.find { it.paymentMethod == PaymentMethod.CREDIT_CARD }?.totalAmount ?: 0.0
+        val displayBalance = if (selectedBankId == null) {
+            combinedBalance
+        } else {
+            bankFlows.find { it.bank.id == selectedBankId }?.currentBalance ?: 0.0
+        }
 
-        // Card spends
+        val periodIncome = scopedPeriodTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+        val periodExpense = scopedPeriodTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+        val periodCCSpend = periodAllTx
+            .filter { it.paymentMethod == PaymentMethod.CREDIT_CARD && it.type == TransactionType.EXPENSE }
+            .sumOf { it.amount }
+
+        // Previous period expense comparison
+        val prevWindow = DateRangeHelper.previousMonthWindow(filter)
+        val prevExpense = if (prevWindow != null) {
+            allTx.filter {
+                it.type == TransactionType.EXPENSE &&
+                    it.dateMillis in prevWindow.first..prevWindow.second &&
+                    (selectedBankId == null || it.bankAccountId == selectedBankId)
+            }.sumOf { it.amount }
+        } else 0.0
+
+        // Dynamic Category & Payment Method Breakdown for selected date range (+ bank filter)
+        val expenseTx = scopedPeriodTx.filter { it.type == TransactionType.EXPENSE }
+        val categoryBreakdown = expenseTx
+            .groupBy { it.category }
+            .map { (cat, list) -> CategorySpend(cat, list.sumOf { it.amount }) }
+            .sortedByDescending { it.totalAmount }
+
+        val paymentBreakdown = expenseTx
+            .groupBy { it.paymentMethod }
+            .map { (method, list) -> PaymentMethodSpend(method, list.sumOf { it.amount }) }
+            .sortedByDescending { it.totalAmount }
+
+        // Per-card spend in selected period + true unpaid outstanding across all time
         val cardSpends = mutableMapOf<Long, Double>()
+        val cardOutstanding = mutableMapOf<Long, Double>()
         cards.forEach { card ->
-            cardSpends[card.id] = allTx
+            val pSpend = periodAllTx
                 .filter { it.creditCardId == card.id && it.type == TransactionType.EXPENSE }
                 .sumOf { it.amount }
+            val allCharged = allTx
+                .filter { it.creditCardId == card.id && it.type == TransactionType.EXPENSE }
+                .sumOf { it.amount }
+            val allSettled = allTx
+                .filter { it.creditCardId == card.id && it.type == TransactionType.TRANSFER }
+                .sumOf { it.amount }
+            cardSpends[card.id] = pSpend
+            cardOutstanding[card.id] = (allCharged - allSettled).coerceAtLeast(0.0)
         }
 
-        val trends = calculateTrends(allTx)
+        val trends = calculateTrends(allTx, selectedBankId, filter)
         val totalPending = borrowedItems.filter { !it.isSettled }.sumOf { it.remainingAmount }
+        val overdueCount = activeRecurring.count {
+            RecurringScheduleHelper.getStatus(it).state == RecurringPaymentState.OVERDUE
+        }
+        val pendingSmsCount = smsList.count { !it.isAdded && !it.isDismissed }
 
         DashboardUiState(
             selectedBankId = selectedBankId,
+            dateFilter = filter,
             totalBalance = displayBalance,
             combinedBalance = combinedBalance,
-            monthlyIncome = monthlyIncome,
-            monthlyExpense = monthlyExpense,
-            monthlyCreditCardSpend = monthlyCCSpend,
-            recentTransactions = displayRecents,
+            monthlyIncome = periodIncome,
+            monthlyExpense = periodExpense,
+            previousPeriodExpense = prevExpense,
+            monthlyCreditCardSpend = periodCCSpend,
+            periodTransactions = scopedPeriodTx,
+            recentTransactions = scopedPeriodTx.take(25),
             creditCards = cards,
             bankAccounts = banks,
             bankCashFlows = bankFlows,
             cardSpendMap = cardSpends,
-            upcomingRecurring = recurring,
+            cardOutstandingMap = cardOutstanding,
+            upcomingRecurring = activeRecurring,
+            allRecurringItems = allRecurring,
             activeLoans = loans,
-            nonLoanRecurring = emptyList(),
-            categoryBreakdown = categories,
-            paymentBreakdown = paymentMethods,
+            nonLoanRecurring = nonLoans,
+            overdueRecurringCount = overdueCount,
+            categoryBreakdown = categoryBreakdown,
+            paymentBreakdown = paymentBreakdown,
             trendData = trends,
             borrowedItems = borrowedItems,
-            totalBorrowedPending = totalPending
+            totalBorrowedPending = totalPending,
+            visibleSmsMessages = smsList,
+            pendingSmsCount = pendingSmsCount
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState())
 
@@ -245,9 +358,10 @@ class MainViewModel(
         bankAccountId: Long? = null,
         bankName: String? = null,
         note: String = "",
-        dateMillis: Long = System.currentTimeMillis()
+        dateMillis: Long = System.currentTimeMillis(),
+        smsHash: String? = null
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val entity = TransactionEntity(
                 title = title,
                 amount = amount,
@@ -258,39 +372,22 @@ class MainViewModel(
                 bankAccountId = bankAccountId,
                 bankName = bankName,
                 dateMillis = dateMillis,
-                note = note
+                note = note,
+                smsHash = smsHash
             )
-            val newId = repository.addTransaction(entity)
-            val savedEntity = entity.copy(id = newId)
-
-            // Auto-sync to MongoDB in background
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncTransaction(currentEmail(), savedEntity)
-                } catch (_: Exception) {}
-            }
+            repository.addTransaction(entity)
         }
     }
 
     fun updateTransaction(transaction: TransactionEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.updateTransaction(transaction)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncTransaction(currentEmail(), transaction)
-                } catch (_: Exception) {}
-            }
         }
     }
 
     fun deleteTransaction(transaction: TransactionEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.deleteTransaction(transaction)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoDeleteTransaction(currentEmail(), transaction.id)
-                } catch (_: Exception) {}
-            }
         }
     }
 
@@ -302,7 +399,7 @@ class MainViewModel(
         initialBalance: Double = 0.0,
         colorHex: String = "#10B981"
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val bank = BankAccountEntity(
                 bankName = bankName,
                 accountHolder = accountHolder,
@@ -311,70 +408,52 @@ class MainViewModel(
                 initialBalance = initialBalance,
                 colorHex = colorHex
             )
-            val id = repository.addBankAccount(bank)
-            val savedBank = bank.copy(id = id)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncBankAccount(currentEmail(), savedBank)
-                } catch (_: Exception) {}
-            }
+            repository.addBankAccount(bank)
         }
     }
 
     fun deleteBankAccount(bank: BankAccountEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.deleteBankAccount(bank)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoDeleteBankAccount(currentEmail(), bank.id)
-                } catch (_: Exception) {}
+            if (_selectedBankFilterId.value == bank.id) {
+                _selectedBankFilterId.value = null
             }
         }
     }
 
     fun addCreditCard(card: CreditCardEntity) {
-        viewModelScope.launch {
-            val id = repository.addCreditCard(card)
-            val savedCard = card.copy(id = id)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncCreditCard(currentEmail(), savedCard)
-                } catch (_: Exception) {}
-            }
+        viewModelScope.launch(safeHandler) {
+            repository.addCreditCard(card)
+        }
+    }
+
+    fun updateCreditCard(card: CreditCardEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.updateCreditCard(card)
+        }
+    }
+
+    fun deleteCreditCard(card: CreditCardEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.deleteCreditCard(card)
         }
     }
 
     fun addRecurringItem(item: RecurringItemEntity) {
-        viewModelScope.launch {
-            val id = repository.addRecurringItem(item)
-            val saved = item.copy(id = id)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncRecurringItem(currentEmail(), saved)
-                } catch (_: Exception) {}
-            }
+        viewModelScope.launch(safeHandler) {
+            repository.addRecurringItem(item)
         }
     }
 
     fun updateRecurringItem(item: RecurringItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.updateRecurringItem(item)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncRecurringItem(currentEmail(), item)
-                } catch (_: Exception) {}
-            }
         }
     }
 
     fun deleteRecurringItem(item: RecurringItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.deleteRecurringItem(item)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoDeleteRecurringItem(currentEmail(), item.id)
-                } catch (_: Exception) {}
-            }
         }
     }
 
@@ -388,7 +467,7 @@ class MainViewModel(
         splitDetails: String = "",
         notes: String = ""
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val item = BorrowedItemEntity(
                 personName = personName,
                 totalAmount = totalAmount,
@@ -399,113 +478,139 @@ class MainViewModel(
                 splitDetails = splitDetails,
                 notes = notes
             )
-            val id = repository.addBorrowedItem(item)
-            val saved = item.copy(id = id)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncBorrowedItem(currentEmail(), saved)
-                } catch (_: Exception) {}
-            }
+            repository.addBorrowedItem(item)
         }
     }
 
     fun updateBorrowedItem(item: BorrowedItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.updateBorrowedItem(item)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoSyncBorrowedItem(currentEmail(), item)
-                } catch (_: Exception) {}
-            }
         }
     }
 
     fun recordBorrowedRepayment(
         item: BorrowedItemEntity,
         amountReceived: Double,
-        paymentMethod: PaymentMethod = PaymentMethod.UPI
+        paymentMethod: PaymentMethod = PaymentMethod.UPI,
+        bankAccountId: Long? = null,
+        bankName: String? = null
     ) {
-        viewModelScope.launch {
-            repository.recordBorrowedRepayment(item, amountReceived, paymentMethod)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val updated = item.copy(
-                        amountReceived = item.amountReceived + amountReceived,
-                        isSettled = (item.amountReceived + amountReceived) >= item.totalAmount
-                    )
-                    MongoDbSyncHelper.autoSyncBorrowedItem(currentEmail(), updated)
-                } catch (_: Exception) {}
-            }
+        viewModelScope.launch(safeHandler) {
+            repository.recordBorrowedRepayment(item, amountReceived, paymentMethod, bankAccountId, bankName)
         }
     }
 
     fun deleteBorrowedItem(item: BorrowedItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.deleteBorrowedItem(item)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    MongoDbSyncHelper.autoDeleteBorrowedItem(currentEmail(), item.id)
-                } catch (_: Exception) {}
+        }
+    }
+
+    fun markRecurringPaid(
+        item: RecurringItemEntity,
+        paymentMethod: PaymentMethod = item.defaultPaymentMethod,
+        bankAccountId: Long? = item.linkedBankAccountId,
+        bankName: String? = null,
+        creditCardId: Long? = item.linkedCreditCardId
+    ) {
+        viewModelScope.launch(safeHandler) {
+            repository.markRecurringPaid(item, paymentMethod, bankAccountId, bankName, creditCardId)
+        }
+    }
+
+    fun settleCreditCard(
+        card: CreditCardEntity,
+        amount: Double,
+        bankAccountId: Long? = null,
+        bankName: String? = null
+    ) {
+        viewModelScope.launch(safeHandler) {
+            repository.settleCreditCardBill(card, amount, bankAccountId, bankName)
+        }
+    }
+
+    fun scanSmsMessages(context: Context, onResult: (Int) -> Unit = {}) {
+        viewModelScope.launch(safeHandler) {
+            _isScanningSms.value = true
+            val scanned = withContext(Dispatchers.IO) {
+                SmsTransactionParser.readInboxTransactions(context)
+            }
+            repository.saveScannedSms(scanned)
+            _isScanningSms.value = false
+            onResult(scanned.size)
+        }
+    }
+
+    fun parseAndSaveManualSms(sender: String, body: String, onParsed: (Boolean) -> Unit = {}) {
+        viewModelScope.launch(safeHandler) {
+            val parsed = SmsTransactionParser.parseSmsBody(
+                sender = sender.ifBlank { "BANK-SMS" },
+                body = body,
+                dateMillis = System.currentTimeMillis()
+            )
+            if (parsed != null) {
+                repository.saveScannedSms(listOf(parsed))
+                onParsed(true)
+            } else {
+                onParsed(false)
             }
         }
     }
 
-    fun recordLoanPayment(loan: RecurringItemEntity) {
-        viewModelScope.launch {
-            repository.recordLoanPayment(loan)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val updatedPaid = loan.paidTenureMonths + 1
-                    val updated = loan.copy(
-                        paidTenureMonths = updatedPaid,
-                        isActive = updatedPaid < loan.totalTenureMonths
-                    )
-                    MongoDbSyncHelper.autoSyncRecurringItem(currentEmail(), updated)
-                } catch (_: Exception) {}
-            }
+    fun dismissSms(sms: ProcessedSmsEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.dismissSms(sms)
         }
     }
 
-    fun settleCreditCard(card: CreditCardEntity, amount: Double) {
-        viewModelScope.launch {
-            repository.settleCreditCardBill(card, amount)
-        }
-    }
-
-    fun backupToGoogleDrive(context: Context) {
-        val txs = allTransactions.value
-        val banks = allBankAccounts.value
-        val cards = allCreditCards.value
-        val recs = activeRecurringItems.value
-        val borrowed = allBorrowedItems.value
-
+    fun backupToGoogleDrive(context: Context, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         val file = GoogleAuthDriveHelper.createBackupJsonFile(
             context = context,
-            transactions = txs,
-            bankAccounts = banks,
-            creditCards = cards,
-            recurringItems = recs,
-            borrowedItems = borrowed
+            transactions = allTransactions.value,
+            bankAccounts = allBankAccounts.value,
+            creditCards = allCreditCards.value,
+            recurringItems = allRecurringItems.value,
+            borrowedItems = allBorrowedItems.value
         )
         if (file != null) {
-            GoogleAuthDriveHelper.launchGoogleDriveBackup(context, file)
+            val launched = GoogleAuthDriveHelper.launchGoogleDriveBackup(context, file)
+            if (!launched) {
+                onResult(false, "Could not open Google Drive share sheet. Try 'Save Backup File' to save directly into Google Drive.")
+            }
+        } else {
+            onResult(false, "Failed to generate backup file.")
+        }
+    }
+
+    fun saveBackupToUri(context: Context, uri: Uri, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        viewModelScope.launch(safeHandler) {
+            val ok = withContext(Dispatchers.IO) {
+                GoogleAuthDriveHelper.saveBackupToUri(
+                    context = context,
+                    uri = uri,
+                    transactions = allTransactions.value,
+                    bankAccounts = allBankAccounts.value,
+                    creditCards = allCreditCards.value,
+                    recurringItems = allRecurringItems.value,
+                    borrowedItems = allBorrowedItems.value
+                )
+            }
+            if (ok) {
+                onResult(true, "Backup saved successfully! You can restore from this file anytime.")
+            } else {
+                onResult(false, "Failed to write backup file to the selected location.")
+            }
         }
     }
 
     fun exportToExcel(context: Context) {
-        val txs = allTransactions.value
-        val banks = allBankAccounts.value
-        val cards = allCreditCards.value
-        val recs = activeRecurringItems.value
-        val borrowed = allBorrowedItems.value
-
         val file = ExcelExportHelper.exportToExcel(
             context = context,
-            transactions = txs,
-            bankAccounts = banks,
-            creditCards = cards,
-            recurringItems = recs,
-            borrowedItems = borrowed
+            transactions = allTransactions.value,
+            bankAccounts = allBankAccounts.value,
+            creditCards = allCreditCards.value,
+            recurringItems = allRecurringItems.value,
+            borrowedItems = allBorrowedItems.value
         )
         if (file != null) {
             ExcelExportHelper.shareExportFile(context, file)
@@ -513,7 +618,7 @@ class MainViewModel(
     }
 
     fun restoreUserData(snapshot: UserDataSnapshot, onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             try {
                 repository.clearAllData()
                 repository.restoreAllData(
@@ -531,37 +636,14 @@ class MainViewModel(
         }
     }
 
-    fun pullUserDataFromMongo(email: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
-        viewModelScope.launch {
-            _isSyncing.value = true
-            val snapshot = MongoDbSyncHelper.pullUserData(email)
-            _isSyncing.value = false
-            if (snapshot != null) {
-                val totalItems = snapshot.transactions.size + snapshot.bankAccounts.size +
-                        snapshot.creditCards.size + snapshot.recurringItems.size + snapshot.borrowedItems.size
-                if (totalItems > 0) {
-                    restoreUserData(snapshot) { success ->
-                        if (success) {
-                            onResult(true, "Restored $totalItems items from your MongoDB Cloud account.")
-                        } else {
-                            onResult(false, "Failed to write restored items to local database.")
-                        }
-                    }
-                } else {
-                    onResult(false, "No cloud data found for $email.")
-                }
-            } else {
-                onResult(false, "Could not connect to MongoDB or fetch user cloud data.")
-            }
-        }
-    }
-
     fun restoreFromDriveBackup(context: Context, uri: Uri, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
-        viewModelScope.launch {
-            val snapshot = GoogleAuthDriveHelper.restoreBackupFromUri(context, uri)
+        viewModelScope.launch(safeHandler) {
+            val snapshot = withContext(Dispatchers.IO) {
+                GoogleAuthDriveHelper.restoreBackupFromUri(context, uri)
+            }
             if (snapshot != null) {
                 val totalItems = snapshot.transactions.size + snapshot.bankAccounts.size +
-                        snapshot.creditCards.size + snapshot.recurringItems.size + snapshot.borrowedItems.size
+                    snapshot.creditCards.size + snapshot.recurringItems.size + snapshot.borrowedItems.size
                 restoreUserData(snapshot) { success ->
                     if (success) {
                         onResult(true, "Restored $totalItems items from Google Drive backup file.")
@@ -576,56 +658,47 @@ class MainViewModel(
     }
 
     fun clearAllData() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.clearAllData()
         }
     }
 
-    private fun calculateTrends(allTx: List<TransactionEntity>): List<MonthTrendData> {
+    private fun calculateTrends(
+        allTx: List<TransactionEntity>,
+        selectedBankId: Long?,
+        filter: DateRangeFilter
+    ): List<MonthTrendData> {
         val monthNames = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
         val list = mutableListOf<MonthTrendData>()
-        for (i in 3 downTo 0) {
+        val baseOffset = if (filter.type == DateFilterType.MONTH) filter.monthOffset else 0
+
+        for (i in 5 downTo 0) {
             val c = Calendar.getInstance()
-            c.add(Calendar.MONTH, -i)
-            val monthIdx = c.get(Calendar.MONTH)
             c.set(Calendar.DAY_OF_MONTH, 1)
+            c.add(Calendar.MONTH, -(baseOffset + i))
+            val monthIdx = c.get(Calendar.MONTH)
             c.set(Calendar.HOUR_OF_DAY, 0)
             c.set(Calendar.MINUTE, 0)
             c.set(Calendar.SECOND, 0)
+            c.set(Calendar.MILLISECOND, 0)
             val mStart = c.timeInMillis
 
             c.set(Calendar.DAY_OF_MONTH, c.getActualMaximum(Calendar.DAY_OF_MONTH))
             c.set(Calendar.HOUR_OF_DAY, 23)
             c.set(Calendar.MINUTE, 59)
             c.set(Calendar.SECOND, 59)
+            c.set(Calendar.MILLISECOND, 999)
             val mEnd = c.timeInMillis
 
-            val inc = allTx.filter { it.type == TransactionType.INCOME && it.dateMillis in mStart..mEnd }.sumOf { it.amount }
-            val exp = allTx.filter { it.type == TransactionType.EXPENSE && it.dateMillis in mStart..mEnd }.sumOf { it.amount }
+            val scoped = allTx.filter {
+                it.dateMillis in mStart..mEnd && (selectedBankId == null || it.bankAccountId == selectedBankId)
+            }
+            val inc = scoped.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+            val exp = scoped.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
             list.add(MonthTrendData(monthNames[monthIdx], inc, exp))
         }
         return list
     }
-
-    private fun getMonthTimeRange(monthsOffset: Int): Pair<Long, Long> {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.MONTH, -monthsOffset)
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        val start = cal.timeInMillis
-
-        cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
-        cal.set(Calendar.HOUR_OF_DAY, 23)
-        cal.set(Calendar.MINUTE, 59)
-        cal.set(Calendar.SECOND, 59)
-        val end = cal.timeInMillis
-
-        return Pair(start, end)
-    }
-
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     class Factory(private val repository: MoneyTrackerRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

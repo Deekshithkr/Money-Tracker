@@ -15,8 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,13 +43,15 @@ import java.util.Locale
 fun CreditCardVisual(
     card: CreditCardEntity,
     currentSpend: Double,
+    outstandingBalance: Double = currentSpend,
     onPayClick: (CreditCardEntity) -> Unit,
+    onDeleteClick: ((CreditCardEntity) -> Unit)? = null,
     modifier: Modifier = Modifier,
     currencySymbol: String = "₹"
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
-    val utilization = remember(currentSpend, card.creditLimit) {
-        if (card.creditLimit > 0) (currentSpend / card.creditLimit).toFloat().coerceIn(0f, 1f) else 0f
+    val utilization = remember(outstandingBalance, card.creditLimit) {
+        if (card.creditLimit > 0) (outstandingBalance / card.creditLimit).toFloat().coerceIn(0f, 1f) else 0f
     }
     val animatedUtilization by animateFloatAsState(targetValue = utilization, label = "utilization")
 
@@ -78,7 +84,7 @@ fun CreditCardVisual(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = card.bankName.uppercase(),
                         color = Color.White.copy(alpha = 0.75f),
@@ -94,30 +100,41 @@ fun CreditCardVisual(
                     )
                 }
 
-                // Network Badge
-                Box(
-                    modifier = Modifier
-                        .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = card.network,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = card.network,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    if (onDeleteClick != null) {
+                        IconButton(onClick = { onDeleteClick(card) }, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete Card",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Chip and Card Number
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Gold Chip Graphic
                 Box(
                     modifier = Modifier
                         .size(36.dp, 26.dp)
@@ -137,7 +154,7 @@ fun CreditCardVisual(
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Spend & Limit Gauge
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -148,14 +165,14 @@ fun CreditCardVisual(
                 ) {
                     Column {
                         Text(
-                            text = "Current Billing Spend",
+                            text = "Period Spend / Unpaid Due",
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 11.sp
                         )
                         Text(
-                            text = "$currencySymbol${formatter.format(currentSpend.toLong())}",
+                            text = "$currencySymbol${formatter.format(currentSpend.toLong())} / $currencySymbol${formatter.format(outstandingBalance.toLong())}",
                             color = Color.White,
-                            fontSize = 20.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -188,7 +205,7 @@ fun CreditCardVisual(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Footer: Due Date & Settle Button
             Row(
@@ -196,13 +213,11 @@ fun CreditCardVisual(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Statement on ${card.billingCycleDay}th • Due ${card.paymentDueDay}th",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 11.sp
-                    )
-                }
+                Text(
+                    text = "Statement on ${card.billingCycleDay}th • Due ${card.paymentDueDay}th",
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 11.sp
+                )
 
                 ElevatedButton(
                     onClick = { onPayClick(card) },
