@@ -233,12 +233,14 @@ fun MainScreen(
                         onAddBorrowed = {
                             showAddBorrowedSheet = true
                         },
-                        onReceiveRepayment = { item, amt, bank ->
+                        onReceiveRepayment = { item, amt, method, bank, note ->
                             viewModel.recordBorrowedRepayment(
                                 item = item,
                                 amountReceived = amt,
+                                paymentMethod = method,
                                 bankAccountId = bank?.id,
-                                bankName = bank?.bankName
+                                bankName = bank?.bankName,
+                                note = note
                             )
                         },
                         onOpenSettings = { selectedTabIndex = 7 },
@@ -289,6 +291,9 @@ fun MainScreen(
                                 accountType = type,
                                 initialBalance = balance
                             )
+                        },
+                        onUpdateBank = { bank ->
+                            viewModel.updateBankAccount(bank)
                         },
                         onDeleteBank = { bank ->
                             viewModel.deleteBankAccount(bank)
@@ -408,6 +413,12 @@ fun MainScreen(
             defaultType = defaultSheetType,
             editingTransaction = editingTransaction,
             prefillSms = prefillSmsForAdd,
+            onLendMoneySelected = {
+                showAddSheet = false
+                editingTransaction = null
+                prefillSmsForAdd = null
+                showAddBorrowedSheet = true
+            },
             onDismiss = {
                 showAddSheet = false
                 editingTransaction = null
@@ -457,9 +468,10 @@ fun MainScreen(
 
     if (showAddBorrowedSheet) {
         AddBorrowedSheet(
+            bankAccounts = dashboardState.bankAccounts,
             currencySymbol = currencySymbol,
             onDismiss = { showAddBorrowedSheet = false },
-            onSave = { name, amt, method, due, isSplit, splitCount, details, notes ->
+            onSave = { name, amt, method, due, isSplit, splitCount, details, notes, lentMethod, lentBankId, lentBankName, lentDateMillis, recordOutgoing ->
                 viewModel.addBorrowedItem(
                     personName = name,
                     totalAmount = amt,
@@ -468,7 +480,12 @@ fun MainScreen(
                     isSplit = isSplit,
                     splitCount = splitCount,
                     splitDetails = details,
-                    notes = notes
+                    notes = notes,
+                    lentMethod = lentMethod,
+                    lentBankAccountId = lentBankId,
+                    lentBankName = lentBankName,
+                    lentDateMillis = lentDateMillis,
+                    recordOutgoingTransaction = recordOutgoing
                 )
             }
         )

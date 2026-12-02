@@ -225,7 +225,7 @@ object GoogleAuthDriveHelper {
         }
         root.put("recurringItems", recArr)
 
-        // Borrowed
+        // Borrowed / Lent
         val borrowedArr = JSONArray()
         borrowedItems.forEach { b ->
             val obj = JSONObject()
@@ -235,11 +235,15 @@ object GoogleAuthDriveHelper {
             obj.put("amountReceived", b.amountReceived)
             obj.put("receiveMethod", b.receiveMethod)
             obj.put("dueDateMillis", b.dueDateMillis)
+            obj.put("dateMillis", b.dateMillis)
             obj.put("isSplit", b.isSplit)
             obj.put("splitCount", b.splitCount)
             obj.put("splitDetails", b.splitDetails)
             obj.put("isSettled", b.isSettled)
             obj.put("notes", b.notes)
+            obj.put("lentMethod", b.lentMethod)
+            obj.put("lentBankAccountId", b.lentBankAccountId ?: JSONObject.NULL)
+            obj.put("lentBankName", b.lentBankName ?: JSONObject.NULL)
             borrowedArr.put(obj)
         }
         root.put("borrowedItems", borrowedArr)
@@ -417,11 +421,15 @@ object GoogleAuthDriveHelper {
                             amountReceived = obj.optDouble("amountReceived", 0.0),
                             receiveMethod = obj.optString("receiveMethod", "UPI"),
                             dueDateMillis = obj.optLong("dueDateMillis", System.currentTimeMillis()),
+                            dateMillis = obj.optLong("dateMillis", System.currentTimeMillis()),
                             isSplit = obj.optBoolean("isSplit", false),
                             splitCount = obj.optInt("splitCount", 1),
                             splitDetails = obj.optString("splitDetails", ""),
                             isSettled = obj.optBoolean("isSettled", false),
-                            notes = obj.optString("notes", "")
+                            notes = obj.optString("notes", ""),
+                            lentMethod = obj.optString("lentMethod", "UPI"),
+                            lentBankAccountId = if (obj.has("lentBankAccountId") && !obj.isNull("lentBankAccountId")) obj.optLong("lentBankAccountId") else null,
+                            lentBankName = if (obj.has("lentBankName") && !obj.isNull("lentBankName")) obj.optString("lentBankName") else null
                         )
                     )
                 }

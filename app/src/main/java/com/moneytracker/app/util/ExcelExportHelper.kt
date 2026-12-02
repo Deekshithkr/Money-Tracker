@@ -180,14 +180,18 @@ object ExcelExportHelper {
         sb.append("========================================================================\n")
         sb.append("MONEY LENT, BORROWED & SPLITS REGISTER\n")
         sb.append("========================================================================\n")
-        sb.append("Borrower Name,Total Lent (INR),Amount Received (INR),Pending Amount (INR),How To Receive,Expected Due Date,Split Count,Split Details,Status\n")
+        sb.append("Borrower Name,Lent Date,Lent Via,Total Lent (INR),Amount Received (INR),Pending Amount (INR),How To Receive,Expected Due Date,Split Count,Split Details,Notes,Status\n")
 
         if (borrowedItems.isEmpty()) {
-            sb.append("No Lent Items Recorded,0.00,0.00,0.00,-,-,-,-,-\n")
+            sb.append("No Lent Items Recorded,-,-,0.00,0.00,0.00,-,-,-,-,-,-\n")
         } else {
             borrowedItems.forEach { item ->
+                val lentDateStr = dateOnlyFormat.format(Date(item.dateMillis))
+                val lentVia = if (!item.lentBankName.isNullOrBlank()) "${item.lentMethod} (${item.lentBankName})" else item.lentMethod
                 val dueDateStr = dateOnlyFormat.format(Date(item.dueDateMillis))
                 sb.append(escapeCsv(item.personName)).append(",")
+                    .append(lentDateStr).append(",")
+                    .append(escapeCsv(lentVia)).append(",")
                     .append("%.2f".format(item.totalAmount)).append(",")
                     .append("%.2f".format(item.amountReceived)).append(",")
                     .append("%.2f".format(item.remainingAmount)).append(",")
@@ -195,6 +199,7 @@ object ExcelExportHelper {
                     .append(dueDateStr).append(",")
                     .append(item.splitCount).append(",")
                     .append(escapeCsv(item.splitDetails)).append(",")
+                    .append(escapeCsv(item.notes)).append(",")
                     .append(if (item.isSettled) "SETTLED" else "PENDING").append("\n")
             }
         }

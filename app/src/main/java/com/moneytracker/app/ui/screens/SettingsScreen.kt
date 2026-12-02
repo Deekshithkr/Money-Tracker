@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Fingerprint
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.notification.RecurringReminderWorker
 import com.moneytracker.app.security.BiometricAuthHelper
 import com.moneytracker.app.sync.GoogleAuthDriveHelper
@@ -103,6 +105,7 @@ fun SettingsScreen(
     val userProfile by viewModel.userProfile.collectAsState()
 
     var showAddAccountDialog by remember { mutableStateOf(false) }
+    var editingBank by remember { mutableStateOf<BankAccountEntity?>(null) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
@@ -694,6 +697,7 @@ fun SettingsScreen(
                                 flow = flow,
                                 isBalanceRevealed = isBalanceRevealed,
                                 onRequestRevealBalance = onRequestRevealBalance,
+                                onEdit = { editingBank = flow.bank },
                                 onDelete = { viewModel.deleteBankAccount(flow.bank) }
                             )
                             Spacer(modifier = Modifier.height(10.dp))
@@ -854,7 +858,7 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Money Tracker v1.5.0 (Build 6)",
+                    text = "Money Tracker v1.6.0 (Build 7)",
                     color = Color(0xFF6B7280),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
@@ -957,6 +961,21 @@ fun SettingsScreen(
         )
     }
 
+    // Edit Bank Account Dialog
+    editingBank?.let { bank ->
+        AddAccountDialog(
+            initialMode = 0,
+            editingBank = bank,
+            onDismiss = { editingBank = null },
+            onSaveBank = { _, _, _, _ -> },
+            onUpdateBank = { updated ->
+                viewModel.updateBankAccount(updated)
+                editingBank = null
+            },
+            onSaveCard = {}
+        )
+    }
+
     // Reset Data Confirmation Dialog
     if (showResetDialog) {
         AlertDialog(
@@ -1019,6 +1038,7 @@ fun BankCashFlowCard(
     flow: BankCashFlow,
     isBalanceRevealed: Boolean = true,
     onRequestRevealBalance: () -> Unit = {},
+    onEdit: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val bank = flow.bank
@@ -1067,13 +1087,23 @@ fun BankCashFlowCard(
                         )
                     }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete Bank",
-                        tint = ExpenseRed,
-                        modifier = Modifier.size(16.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Bank",
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete Bank",
+                            tint = ExpenseRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 

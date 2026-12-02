@@ -66,6 +66,9 @@ interface TransactionDao {
     @Query("UPDATE transactions SET bankAccountId = NULL WHERE bankAccountId = :bankId")
     suspend fun clearBankReference(bankId: Long)
 
+    @Query("UPDATE transactions SET bankName = :newBankName WHERE bankAccountId = :bankId")
+    suspend fun updateBankNameForAccount(bankId: Long, newBankName: String)
+
     @Query("UPDATE transactions SET creditCardId = NULL WHERE creditCardId = :cardId")
     suspend fun clearCardReference(cardId: Long)
 

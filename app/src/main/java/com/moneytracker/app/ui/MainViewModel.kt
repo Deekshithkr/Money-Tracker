@@ -79,6 +79,11 @@ data class DashboardUiState(
     val trendData: List<MonthTrendData> = emptyList(),
     val borrowedItems: List<BorrowedItemEntity> = emptyList(),
     val totalBorrowedPending: Double = 0.0,
+    val totalLentAmount: Double = 0.0,
+    val totalLentReceived: Double = 0.0,
+    val pendingLentCount: Int = 0,
+    val overdueLentCount: Int = 0,
+    val lentTransactionsMap: Map<Long, List<TransactionEntity>> = emptyMap(),
     val visibleSmsMessages: List<ProcessedSmsEntity> = emptyList(),
     val pendingSmsCount: Int = 0,
     val budgetProgressList: List<BudgetProgressInfo> = emptyList(),
@@ -318,6 +323,19 @@ class MainViewModel(
 
         val trends = calculateTrends(allTx, selectedBankId, filter)
         val totalPending = borrowedItems.filter { !it.isSettled }.sumOf { it.remainingAmount }
+        val totalLentAmt = borrowedItems.sumOf { it.totalAmount }
+        val totalLentRec = borrowedItems.sumOf { it.amountReceived }
+        val pendingLentCnt = borrowedItems.count { !it.isSettled }
+        val todayStartMillis = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val overdueLentCnt = borrowedItems.count { !it.isSettled && it.dueDateMillis < todayStartMillis }
+        val lentTxMap = allTx
+            .filter { it.borrowedItemId != null }
+            .groupBy { it.borrowedItemId!! }
         val overdueCount = activeRecurring.count {
             RecurringScheduleHelper.getStatus(it).state == RecurringPaymentState.OVERDUE
         }
@@ -363,6 +381,11 @@ class MainViewModel(
             trendData = trends,
             borrowedItems = borrowedItems,
             totalBorrowedPending = totalPending,
+            totalLentAmount = totalLentAmt,
+            totalLentReceived = totalLentRec,
+            pendingLentCount = pendingLentCnt,
+            overdueLentCount = overdueLentCnt,
+            lentTransactionsMap = lentTxMap,
             visibleSmsMessages = smsList,
             pendingSmsCount = pendingSmsCount,
             budgetProgressList = budgetProgressList,
@@ -518,6 +541,12 @@ class MainViewModel(
         }
     }
 
+    fun updateBankAccount(bank: BankAccountEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.updateBankAccount(bank)
+        }
+    }
+
     fun deleteBankAccount(bank: BankAccountEntity) {
         viewModelScope.launch(safeHandler) {
             repository.deleteBankAccount(bank)
@@ -571,7 +600,12 @@ class MainViewModel(
         isSplit: Boolean = false,
         splitCount: Int = 1,
         splitDetails: String = "",
-        notes: String = ""
+        notes: String = "",
+        lentMethod: String = "UPI",
+        lentBankAccountId: Long? = null,
+        lentBankName: String? = null,
+        lentDateMillis: Long = System.currentTimeMillis(),
+        recordOutgoingTransaction: Boolean = true
     ) {
         viewModelScope.launch(safeHandler) {
             val item = BorrowedItemEntity(
@@ -582,9 +616,13 @@ class MainViewModel(
                 isSplit = isSplit,
                 splitCount = splitCount,
                 splitDetails = splitDetails,
-                notes = notes
+                dateMillis = lentDateMillis,
+                notes = notes,
+                lentMethod = lentMethod,
+                lentBankAccountId = lentBankAccountId,
+                lentBankName = lentBankName
             )
-            repository.addBorrowedItem(item)
+            repository.addBorrowedItem(item, recordOutgoingTransaction)
         }
     }
 
@@ -599,10 +637,12 @@ class MainViewModel(
         amountReceived: Double,
         paymentMethod: PaymentMethod = PaymentMethod.UPI,
         bankAccountId: Long? = null,
-        bankName: String? = null
+        bankName: String? = null,
+        note: String = "",
+        dateMillis: Long = System.currentTimeMillis()
     ) {
         viewModelScope.launch(safeHandler) {
-            repository.recordBorrowedRepayment(item, amountReceived, paymentMethod, bankAccountId, bankName)
+            repository.recordBorrowedRepayment(item, amountReceived, paymentMethod, bankAccountId, bankName, note, dateMillis)
         }
     }
 

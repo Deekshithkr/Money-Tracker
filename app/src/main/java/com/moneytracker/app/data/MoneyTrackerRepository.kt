@@ -84,10 +84,10 @@ class MoneyTrackerRepository(
         val old = transactionDao.getById(updated.id)
         transactionDao.update(updated)
 
-        if (old != null && old.borrowedItemId != null) {
+        if (old != null && old.borrowedItemId != null && old.type == TransactionType.INCOME) {
             val borrowed = borrowedDao.getById(old.borrowedItemId)
             if (borrowed != null) {
-                val newReceived = if (updated.borrowedItemId == old.borrowedItemId) {
+                val newReceived = if (updated.borrowedItemId == old.borrowedItemId && updated.type == TransactionType.INCOME) {
                     (borrowed.amountReceived - old.amount + updated.amount).coerceAtLeast(0.0)
                 } else {
                     (borrowed.amountReceived - old.amount).coerceAtLeast(0.0)
@@ -95,7 +95,7 @@ class MoneyTrackerRepository(
                 borrowedDao.update(
                     borrowed.copy(
                         amountReceived = newReceived,
-                        isSettled = newReceived >= borrowed.totalAmount
+                        isSettled = newReceived >= borrowed.totalAmount - 0.001
                     )
                 )
             }
@@ -130,14 +130,14 @@ class MoneyTrackerRepository(
 
         // Revert linked borrowed repayment if deleted
         val borrowedId = transaction.borrowedItemId
-        if (borrowedId != null) {
+        if (borrowedId != null && transaction.type == TransactionType.INCOME) {
             val borrowed = borrowedDao.getById(borrowedId)
             if (borrowed != null) {
                 val newReceived = (borrowed.amountReceived - transaction.amount).coerceAtLeast(0.0)
                 borrowedDao.update(
                     borrowed.copy(
                         amountReceived = newReceived,
-                        isSettled = newReceived >= borrowed.totalAmount
+                        isSettled = newReceived >= borrowed.totalAmount - 0.001
                     )
                 )
             }
@@ -174,8 +174,34 @@ class MoneyTrackerRepository(
         recurringDao.delete(item)
     }
 
-    suspend fun addBorrowedItem(item: BorrowedItemEntity): Long =
-        borrowedDao.insert(item)
+    suspend fun addBorrowedItem(
+        item: BorrowedItemEntity,
+        recordOutgoingTransaction: Boolean = false
+    ): Long = database.withTransaction {
+        val newId = borrowedDao.insert(item)
+        if (recordOutgoingTransaction) {
+            val pm = when (item.lentMethod) {
+                "Cash" -> PaymentMethod.CASH
+                "Bank Transfer", "Net Banking" -> PaymentMethod.NET_BANKING
+                else -> PaymentMethod.UPI
+            }
+            transactionDao.insert(
+                TransactionEntity(
+                    title = "Lent to ${item.personName}",
+                    amount = item.totalAmount,
+                    type = TransactionType.TRANSFER,
+                    category = Category.OTHER,
+                    paymentMethod = pm,
+                    bankAccountId = if (pm != PaymentMethod.CASH) item.lentBankAccountId else null,
+                    bankName = if (pm != PaymentMethod.CASH) item.lentBankName else null,
+                    dateMillis = item.dateMillis,
+                    note = if (item.notes.isNotBlank()) "Money lent: ${item.notes}" else "Money lent (${item.lentMethod})",
+                    borrowedItemId = newId
+                )
+            )
+        }
+        newId
+    }
 
     suspend fun updateBorrowedItem(item: BorrowedItemEntity) =
         borrowedDao.update(item)
@@ -190,10 +216,12 @@ class MoneyTrackerRepository(
         amountReceived: Double,
         paymentMethod: PaymentMethod = PaymentMethod.UPI,
         bankAccountId: Long? = null,
-        bankName: String? = null
+        bankName: String? = null,
+        note: String = "",
+        dateMillis: Long = System.currentTimeMillis()
     ) = database.withTransaction {
         val newReceived = item.amountReceived + amountReceived
-        val isSettled = newReceived >= item.totalAmount
+        val isSettled = newReceived >= item.totalAmount - 0.001
         borrowedDao.update(
             item.copy(
                 amountReceived = newReceived,
@@ -201,7 +229,6 @@ class MoneyTrackerRepository(
             )
         )
 
-        val now = System.currentTimeMillis()
         transactionDao.insert(
             TransactionEntity(
                 title = "Repayment from ${item.personName}",
@@ -209,10 +236,10 @@ class MoneyTrackerRepository(
                 type = TransactionType.INCOME,
                 category = Category.CASHBACK,
                 paymentMethod = paymentMethod,
-                bankAccountId = bankAccountId,
-                bankName = bankName,
-                dateMillis = now,
-                note = "Received repayment (${item.receiveMethod})",
+                bankAccountId = if (paymentMethod != PaymentMethod.CASH) bankAccountId else null,
+                bankName = if (paymentMethod != PaymentMethod.CASH) bankName else null,
+                dateMillis = dateMillis,
+                note = note.ifBlank { "Received repayment (${paymentMethod.displayName})" },
                 borrowedItemId = item.id
             )
         )
@@ -303,12 +330,16 @@ class MoneyTrackerRepository(
     suspend fun addBankAccount(bank: BankAccountEntity): Long =
         bankAccountDao.insertBankAccount(bank)
 
-    suspend fun updateBankAccount(bank: BankAccountEntity) =
+    suspend fun updateBankAccount(bank: BankAccountEntity) = database.withTransaction {
         bankAccountDao.updateBankAccount(bank)
+        transactionDao.updateBankNameForAccount(bank.id, bank.bankName)
+        borrowedDao.updateLentBankName(bank.id, bank.bankName)
+    }
 
     suspend fun deleteBankAccount(bank: BankAccountEntity) = database.withTransaction {
         transactionDao.clearBankReference(bank.id)
         recurringDao.clearBankReference(bank.id)
+        borrowedDao.clearBankReference(bank.id)
         bankAccountDao.deleteBankAccount(bank)
     }
 

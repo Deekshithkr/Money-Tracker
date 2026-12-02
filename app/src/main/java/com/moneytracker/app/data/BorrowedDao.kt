@@ -29,6 +29,12 @@ interface BorrowedDao {
     @Delete
     suspend fun delete(item: BorrowedItemEntity)
 
+    @Query("UPDATE borrowed_items SET lentBankName = :newBankName WHERE lentBankAccountId = :bankId")
+    suspend fun updateLentBankName(bankId: Long, newBankName: String)
+
+    @Query("UPDATE borrowed_items SET lentBankAccountId = NULL WHERE lentBankAccountId = :bankId")
+    suspend fun clearBankReference(bankId: Long)
+
     @Query("DELETE FROM borrowed_items")
     suspend fun deleteAll()
 }

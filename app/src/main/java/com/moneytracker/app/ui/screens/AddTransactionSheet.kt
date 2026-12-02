@@ -81,6 +81,7 @@ fun AddTransactionSheet(
     defaultType: TransactionType = TransactionType.EXPENSE,
     editingTransaction: TransactionEntity? = null,
     prefillSms: ProcessedSmsEntity? = null,
+    onLendMoneySelected: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -319,7 +320,7 @@ fun AddTransactionSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Debit (Expense) / Credit (Income) Toggle
+            // Debit (Expense) / Credit (Income) / Lend Money Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -344,7 +345,7 @@ fun AddTransactionSheet(
                         text = "Debit (Expense)",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
 
@@ -364,8 +365,26 @@ fun AddTransactionSheet(
                         text = "Credit (Income)",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
+                }
+
+                if (editingTransaction == null && prefillSms == null && onLendMoneySelected != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onLendMoneySelected() }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Lend Money",
+                            color = PrimaryNeon,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
 

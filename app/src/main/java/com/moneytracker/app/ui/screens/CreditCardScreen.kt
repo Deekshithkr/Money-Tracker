@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -83,6 +84,7 @@ fun CreditCardScreen(
     onSettleCard: (CreditCardEntity, Double, BankAccountEntity?) -> Unit,
     onAddNewCard: (CreditCardEntity) -> Unit,
     onAddNewBank: (name: String, last4: String, type: BankAccountType, balance: Double) -> Unit = { _, _, _, _ -> },
+    onUpdateBank: (BankAccountEntity) -> Unit = {},
     onDeleteBank: (BankAccountEntity) -> Unit = {},
     onDeleteCard: (CreditCardEntity) -> Unit = {},
     onEditTransaction: (TransactionEntity) -> Unit = {},
@@ -100,6 +102,7 @@ fun CreditCardScreen(
     var settleAmountInput by remember { mutableStateOf("") }
     var settleBankId by remember { mutableStateOf<Long?>(null) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
+    var editingBank by remember { mutableStateOf<BankAccountEntity?>(null) }
     var deletingBank by remember { mutableStateOf<BankAccountEntity?>(null) }
     var deletingCard by remember { mutableStateOf<CreditCardEntity?>(null) }
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
@@ -311,6 +314,15 @@ fun CreditCardScreen(
                                     fontWeight = FontWeight.Bold,
                                     modifier = if (!isBalanceRevealed) Modifier.clickable { onToggleRevealBalance() } else Modifier
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                IconButton(onClick = { editingBank = bank }, modifier = Modifier.size(28.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit Bank",
+                                        tint = Color(0xFF94A3B8),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                                 IconButton(onClick = { deletingBank = bank }, modifier = Modifier.size(28.dp)) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
@@ -570,6 +582,21 @@ fun CreditCardScreen(
             onSaveCard = { card ->
                 onAddNewCard(card)
             }
+        )
+    }
+
+    // Edit Bank Account Dialog
+    editingBank?.let { bank ->
+        AddAccountDialog(
+            initialMode = 0,
+            editingBank = bank,
+            onDismiss = { editingBank = null },
+            onSaveBank = { _, _, _, _ -> },
+            onUpdateBank = { updated ->
+                onUpdateBank(updated)
+                editingBank = null
+            },
+            onSaveCard = {}
         )
     }
 

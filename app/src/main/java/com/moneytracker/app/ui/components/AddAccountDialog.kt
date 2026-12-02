@@ -17,6 +17,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,12 +27,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BankAccountType
 import com.moneytracker.app.model.CreditCardEntity
 import com.moneytracker.app.ui.theme.ExpenseRed
@@ -39,17 +43,28 @@ import com.moneytracker.app.ui.theme.PrimaryNeon
 @Composable
 fun AddAccountDialog(
     initialMode: Int = 0, // 0 = Bank Account, 1 = Credit Card
+    editingBank: BankAccountEntity? = null,
     onDismiss: () -> Unit,
     onSaveBank: (name: String, last4: String, type: BankAccountType, balance: Double) -> Unit,
+    onUpdateBank: (BankAccountEntity) -> Unit = {},
     onSaveCard: (CreditCardEntity) -> Unit
 ) {
-    var mode by remember { mutableIntStateOf(initialMode) }
+    val isEditingBank = editingBank != null
+    var mode by remember(editingBank) { mutableIntStateOf(if (isEditingBank) 0 else initialMode) }
 
     // Bank fields
-    var bankName by remember { mutableStateOf("") }
-    var bankLast4 by remember { mutableStateOf("") }
-    var openingBalance by remember { mutableStateOf("") }
-    var selectedBankType by remember { mutableStateOf(BankAccountType.SAVINGS) }
+    var bankName by remember(editingBank) { mutableStateOf(editingBank?.bankName ?: "") }
+    var accountHolder by remember(editingBank) { mutableStateOf(editingBank?.accountHolder ?: "") }
+    var bankLast4 by remember(editingBank) { mutableStateOf(editingBank?.accountNumberLast4 ?: "") }
+    var openingBalance by remember(editingBank) {
+        mutableStateOf(
+            editingBank?.initialBalance?.let {
+                if (it == 0.0) "0" else it.toBigDecimal().stripTrailingZeros().toPlainString()
+            } ?: ""
+        )
+    }
+    var selectedBankType by remember(editingBank) { mutableStateOf(editingBank?.accountType ?: BankAccountType.SAVINGS) }
+    var isPrimaryBank by remember(editingBank) { mutableStateOf(editingBank?.isPrimary ?: false) }
 
     // Card fields
     var cardName by remember { mutableStateOf("") }
@@ -70,7 +85,11 @@ fun AddAccountDialog(
         containerColor = Color(0xFF161E29),
         title = {
             Text(
-                text = if (mode == 0) "Add Bank Account" else "Add Credit Card",
+                text = when {
+                    isEditingBank -> "Edit Bank Account"
+                    mode == 0 -> "Add Bank Account"
+                    else -> "Add Credit Card"
+                },
                 color = Color.White,
                 fontWeight = FontWeight.Bold
             )
@@ -82,31 +101,33 @@ fun AddAccountDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Single unified switcher for Bank vs Credit Card
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = mode == 0,
-                        onClick = { mode = 0; formError = false },
-                        label = { Text("🏦 Bank Account") },
-                        modifier = Modifier.weight(1f),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PrimaryNeon,
-                            selectedLabelColor = Color.White
+                // Single unified switcher for Bank vs Credit Card (hidden when editing an existing bank)
+                if (!isEditingBank) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = mode == 0,
+                            onClick = { mode = 0; formError = false },
+                            label = { Text("🏦 Bank Account") },
+                            modifier = Modifier.weight(1f),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryNeon,
+                                selectedLabelColor = Color.White
+                            )
                         )
-                    )
-                    FilterChip(
-                        selected = mode == 1,
-                        onClick = { mode = 1; formError = false },
-                        label = { Text("💳 Credit Card") },
-                        modifier = Modifier.weight(1f),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PrimaryNeon,
-                            selectedLabelColor = Color.White
+                        FilterChip(
+                            selected = mode == 1,
+                            onClick = { mode = 1; formError = false },
+                            label = { Text("💳 Credit Card") },
+                            modifier = Modifier.weight(1f),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryNeon,
+                                selectedLabelColor = Color.White
+                            )
                         )
-                    )
+                    }
                 }
 
                 if (mode == 0) {
@@ -170,6 +191,29 @@ fun AddAccountDialog(
                                     selectedContainerColor = PrimaryNeon,
                                     selectedLabelColor = Color.White
                                 )
+                            )
+                        }
+                    }
+
+                    if (isEditingBank) {
+                        OutlinedTextField(
+                            value = accountHolder,
+                            onValueChange = { accountHolder = it },
+                            label = { Text("Account Holder (optional)") },
+                            placeholder = { Text("e.g. Deekshith") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Primary Bank Account", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                            Switch(
+                                checked = isPrimaryBank,
+                                onCheckedChange = { isPrimaryBank = it },
+                                colors = SwitchDefaults.colors(checkedThumbColor = PrimaryNeon)
                             )
                         }
                     }
@@ -282,7 +326,20 @@ fun AddAccountDialog(
                             return@Button
                         }
                         val bal = openingBalance.replace(",", "").trim().toDoubleOrNull() ?: 0.0
-                        onSaveBank(bankName.trim(), bankLast4.trim(), selectedBankType, bal)
+                        if (editingBank != null) {
+                            onUpdateBank(
+                                editingBank.copy(
+                                    bankName = bankName.trim(),
+                                    accountHolder = accountHolder.trim(),
+                                    accountNumberLast4 = bankLast4.trim(),
+                                    accountType = selectedBankType,
+                                    initialBalance = bal,
+                                    isPrimary = isPrimaryBank
+                                )
+                            )
+                        } else {
+                            onSaveBank(bankName.trim(), bankLast4.trim(), selectedBankType, bal)
+                        }
                     } else {
                         val parsedLimit = creditLimit.replace(",", "").trim().toDoubleOrNull() ?: 0.0
                         if (cardName.isBlank() || cardBankName.isBlank() || cardLast4.length < 4 || parsedLimit <= 0) {
@@ -309,7 +366,15 @@ fun AddAccountDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
             ) {
-                Text(if (mode == 0) "Save Bank" else "Save Card", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(
+                    text = when {
+                        isEditingBank -> "Save Changes"
+                        mode == 0 -> "Save Bank"
+                        else -> "Save Card"
+                    },
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
             }
         },
         dismissButton = {
