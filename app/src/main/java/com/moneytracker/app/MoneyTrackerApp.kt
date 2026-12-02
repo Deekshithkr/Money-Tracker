@@ -19,7 +19,8 @@ class MoneyTrackerApp : Application() {
             borrowedDao = database.borrowedDao(),
             bankAccountDao = database.bankAccountDao(),
             processedSmsDao = database.processedSmsDao(),
-            budgetDao = database.budgetDao()
+            budgetDao = database.budgetDao(),
+            customCategoryDao = database.customCategoryDao()
         )
     }
 }

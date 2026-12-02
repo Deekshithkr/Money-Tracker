@@ -16,16 +16,36 @@ data class BudgetEntity(
     val isOverall: Boolean
         get() = categoryName == OVERALL_KEY
 
+    val isCustomCategory: Boolean
+        get() = categoryName.startsWith(CUSTOM_PREFIX)
+
+    val customCategoryLabel: String?
+        get() = if (isCustomCategory) {
+            val raw = categoryName.removePrefix(CUSTOM_PREFIX)
+            val idx = raw.indexOf('|')
+            if (idx >= 0) raw.substring(idx + 1) else raw
+        } else null
+
+    val customCategoryEmoji: String?
+        get() = if (isCustomCategory) {
+            val raw = categoryName.removePrefix(CUSTOM_PREFIX)
+            val idx = raw.indexOf('|')
+            if (idx > 0) raw.substring(0, idx) else "🏷️"
+        } else null
+
     val categoryEnum: Category?
-        get() = if (isOverall) null else runCatching { Category.valueOf(categoryName) }.getOrNull()
+        get() = if (isOverall || isCustomCategory) null else runCatching { Category.valueOf(categoryName) }.getOrNull()
 
     val displayName: String
-        get() = categoryEnum?.displayName ?: "Overall Monthly Budget"
+        get() = categoryEnum?.displayName ?: customCategoryLabel ?: "Overall Monthly Budget"
 
     val displayEmoji: String
-        get() = categoryEnum?.emoji ?: "🎯"
+        get() = categoryEnum?.emoji ?: customCategoryEmoji ?: "🎯"
 
     companion object {
         const val OVERALL_KEY = "OVERALL"
+        const val CUSTOM_PREFIX = "CUSTOM:"
+
+        fun customKey(name: String, emoji: String = "🏷️"): String = "$CUSTOM_PREFIX$emoji|$name"
     }
 }

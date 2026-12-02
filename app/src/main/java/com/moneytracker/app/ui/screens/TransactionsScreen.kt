@@ -78,7 +78,7 @@ fun TransactionsScreen(
             val matchesDate = tx.dateMillis in dateFilter.startMillis..dateFilter.endMillis
             val matchesSearch = searchQuery.isBlank() ||
                 tx.title.contains(searchQuery, ignoreCase = true) ||
-                tx.category.displayName.contains(searchQuery, ignoreCase = true) ||
+                tx.displayCategoryName.contains(searchQuery, ignoreCase = true) ||
                 tx.note.contains(searchQuery, ignoreCase = true) ||
                 (tx.bankName?.contains(searchQuery, ignoreCase = true) == true)
 

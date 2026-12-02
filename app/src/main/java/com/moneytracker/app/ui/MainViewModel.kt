@@ -14,6 +14,7 @@ import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
@@ -22,6 +23,8 @@ import com.moneytracker.app.model.TransactionType
 import com.moneytracker.app.notification.BudgetAlertHelper
 import com.moneytracker.app.notification.BudgetProgressInfo
 import com.moneytracker.app.notification.BudgetStatusState
+import com.moneytracker.app.security.BiometricAuthHelper
+import com.moneytracker.app.sync.AppBackupPreferences
 import com.moneytracker.app.sync.GoogleAuthDriveHelper
 import com.moneytracker.app.sync.UserDataSnapshot
 import com.moneytracker.app.sync.UserProfile
@@ -53,6 +56,15 @@ data class BankCashFlow(
     val currentBalance: Double
 )
 
+data class CategoryAnalyticsItem(
+    val key: String,
+    val displayName: String,
+    val emoji: String,
+    val colorHex: Long,
+    val totalAmount: Double,
+    val builtInCategory: Category? = null
+)
+
 data class DashboardUiState(
     val selectedBankId: Long? = null,
     val dateFilter: DateRangeFilter = DateRangeHelper.monthRange(0),
@@ -75,6 +87,8 @@ data class DashboardUiState(
     val nonLoanRecurring: List<RecurringItemEntity> = emptyList(),
     val overdueRecurringCount: Int = 0,
     val categoryBreakdown: List<CategorySpend> = emptyList(),
+    val categoryAnalytics: List<CategoryAnalyticsItem> = emptyList(),
+    val customCategories: List<CustomCategoryEntity> = emptyList(),
     val paymentBreakdown: List<PaymentMethodSpend> = emptyList(),
     val trendData: List<MonthTrendData> = emptyList(),
     val borrowedItems: List<BorrowedItemEntity> = emptyList(),
@@ -103,6 +117,11 @@ private data class ExtraData(
     val allTx: List<TransactionEntity>,
     val borrowed: List<BorrowedItemEntity>,
     val smsList: List<ProcessedSmsEntity>
+)
+
+private data class MetaData(
+    val budgets: List<BudgetEntity>,
+    val customCategories: List<CustomCategoryEntity>
 )
 
 class MainViewModel(
@@ -208,10 +227,17 @@ class MainViewModel(
         ) { loans, nonLoans, allTx, borrowed, smsList ->
             ExtraData(loans, nonLoans, allTx, borrowed, smsList)
         },
-        repository.allBudgets,
+        combine(
+            repository.allBudgets,
+            repository.allCustomCategories
+        ) { budgets, customCats ->
+            MetaData(budgets, customCats)
+        },
         _selectedBankFilterId,
         _dateFilter
-    ) { core, extra, budgets, selectedBankId, filter ->
+    ) { core, extra, meta, selectedBankId, filter ->
+        val budgets = meta.budgets
+        val customCategories = meta.customCategories
         val cards = core.cards
         val activeRecurring = core.activeRecurring
         val allRecurring = core.allRecurring
@@ -299,6 +325,37 @@ class MainViewModel(
             .map { (cat, list) -> CategorySpend(cat, list.sumOf { it.amount }) }
             .sortedByDescending { it.totalAmount }
 
+        val customColorMap = customCategories.associate { it.name.lowercase() to it.colorHex }
+        val categoryAnalytics = expenseTx
+            .groupBy { tx ->
+                val customName = tx.customCategoryName?.takeIf { it.isNotBlank() }
+                if (customName != null) "CUSTOM:${customName.lowercase()}" else "ENUM:${tx.category.name}"
+            }
+            .map { (key, list) ->
+                val sample = list.first()
+                val customName = sample.customCategoryName?.takeIf { it.isNotBlank() }
+                if (customName != null) {
+                    CategoryAnalyticsItem(
+                        key = key,
+                        displayName = customName,
+                        emoji = sample.displayCategoryEmoji,
+                        colorHex = customColorMap[customName.lowercase()] ?: 0xFF10B981,
+                        totalAmount = list.sumOf { it.amount },
+                        builtInCategory = null
+                    )
+                } else {
+                    CategoryAnalyticsItem(
+                        key = key,
+                        displayName = sample.category.displayName,
+                        emoji = sample.category.emoji,
+                        colorHex = sample.category.colorHex,
+                        totalAmount = list.sumOf { it.amount },
+                        builtInCategory = sample.category
+                    )
+                }
+            }
+            .sortedByDescending { it.totalAmount }
+
         val paymentBreakdown = expenseTx
             .groupBy { it.paymentMethod }
             .map { (method, list) -> PaymentMethodSpend(method, list.sumOf { it.amount }) }
@@ -377,6 +434,8 @@ class MainViewModel(
             nonLoanRecurring = nonLoans,
             overdueRecurringCount = overdueCount,
             categoryBreakdown = categoryBreakdown,
+            categoryAnalytics = categoryAnalytics,
+            customCategories = customCategories,
             paymentBreakdown = paymentBreakdown,
             trendData = trends,
             borrowedItems = borrowedItems,
@@ -413,7 +472,9 @@ class MainViewModel(
         newAccountName: String? = null,
         newAccountLast4: String? = null,
         newCardLimit: Double = 100000.0,
-        appContext: Context? = null
+        appContext: Context? = null,
+        customCategoryName: String? = null,
+        customCategoryEmoji: String? = null
     ) {
         viewModelScope.launch(safeHandler) {
             var finalBankId = bankAccountId
@@ -464,7 +525,9 @@ class MainViewModel(
                 bankName = finalBankName,
                 dateMillis = dateMillis,
                 note = note,
-                smsHash = smsHash
+                smsHash = smsHash,
+                customCategoryName = customCategoryName,
+                customCategoryEmoji = customCategoryEmoji
             )
             repository.addTransaction(entity)
 
@@ -483,11 +546,18 @@ class MainViewModel(
         }
     }
 
-    fun addBudget(category: Category?, monthlyLimit: Double, alertThresholdPercent: Int = 80, appContext: Context? = null) {
+    fun addBudget(
+        category: Category?,
+        monthlyLimit: Double,
+        alertThresholdPercent: Int = 80,
+        appContext: Context? = null,
+        customCategoryKey: String? = null
+    ) {
         viewModelScope.launch(safeHandler) {
+            val resolvedKey = customCategoryKey ?: category?.name ?: BudgetEntity.OVERALL_KEY
             repository.addBudget(
                 BudgetEntity(
-                    categoryName = category?.name ?: BudgetEntity.OVERALL_KEY,
+                    categoryName = resolvedKey,
                     monthlyLimit = monthlyLimit,
                     alertThresholdPercent = alertThresholdPercent.coerceIn(50, 99)
                 )
@@ -495,6 +565,27 @@ class MainViewModel(
             if (appContext != null) {
                 evaluateAndNotifyBudgets(appContext)
             }
+        }
+    }
+
+    fun addCustomCategory(
+        name: String,
+        emoji: String = "🏷️",
+        colorHex: Long = 0xFF10B981,
+        isExpenseCategory: Boolean = true,
+        isForRecurring: Boolean = true
+    ) {
+        if (name.isBlank()) return
+        viewModelScope.launch(safeHandler) {
+            repository.addCustomCategory(
+                CustomCategoryEntity(
+                    name = name.trim(),
+                    emoji = emoji.ifBlank { "🏷️" },
+                    colorHex = colorHex,
+                    isExpenseCategory = isExpenseCategory,
+                    isForRecurring = isForRecurring
+                )
+            )
         }
     }
 
@@ -507,7 +598,7 @@ class MainViewModel(
     private suspend fun evaluateAndNotifyBudgets(context: Context) {
         val budgets = repository.getActiveBudgetsSnapshot()
         if (budgets.isEmpty()) return
-        val currentTx = allTransactions.value
+        val currentTx = repository.getFullBackupSnapshot().transactions
         val notified = BudgetAlertHelper.checkAndNotifyIfNeeded(context, budgets, currentTx)
         notified.forEach { (budget, tierKey) ->
             repository.updateBudget(budget.copy(lastNotifiedKey = tierKey))
@@ -605,7 +696,9 @@ class MainViewModel(
         lentBankAccountId: Long? = null,
         lentBankName: String? = null,
         lentDateMillis: Long = System.currentTimeMillis(),
-        recordOutgoingTransaction: Boolean = true
+        recordOutgoingTransaction: Boolean = true,
+        splitMode: String = "FULL_PAID",
+        myShareAmount: Double = 0.0
     ) {
         viewModelScope.launch(safeHandler) {
             val item = BorrowedItemEntity(
@@ -620,9 +713,35 @@ class MainViewModel(
                 notes = notes,
                 lentMethod = lentMethod,
                 lentBankAccountId = lentBankAccountId,
-                lentBankName = lentBankName
+                lentBankName = lentBankName,
+                splitMode = splitMode,
+                myShareAmount = myShareAmount
             )
             repository.addBorrowedItem(item, recordOutgoingTransaction)
+        }
+    }
+
+    fun addSplitLendRecords(
+        items: List<BorrowedItemEntity>,
+        myShareAmount: Double = 0.0,
+        lentMethod: String = "UPI",
+        lentBankAccountId: Long? = null,
+        lentBankName: String? = null,
+        lentDateMillis: Long = System.currentTimeMillis(),
+        recordOutgoingTransaction: Boolean = true,
+        splitNote: String = ""
+    ) {
+        viewModelScope.launch(safeHandler) {
+            repository.addSplitBorrowedItems(
+                items = items,
+                myShareAmount = myShareAmount,
+                lentMethod = lentMethod,
+                lentBankAccountId = lentBankAccountId,
+                lentBankName = lentBankName,
+                lentDateMillis = lentDateMillis,
+                recordOutgoingTransaction = recordOutgoingTransaction,
+                splitNote = splitNote
+            )
         }
     }
 
@@ -713,42 +832,58 @@ class MainViewModel(
         }
     }
 
-    fun backupToGoogleDrive(context: Context, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
-        val file = GoogleAuthDriveHelper.createBackupJsonFile(
-            context = context,
-            transactions = allTransactions.value,
-            bankAccounts = allBankAccounts.value,
-            creditCards = allCreditCards.value,
-            recurringItems = allRecurringItems.value,
-            borrowedItems = allBorrowedItems.value,
-            budgets = allBudgets.value
+    private suspend fun buildFullSnapshotWithPrefs(context: Context): UserDataSnapshot {
+        val dbSnapshot = repository.getFullBackupSnapshot()
+        val prefs = AppBackupPreferences(
+            currencySymbol = _currencySymbol.value,
+            appLockEnabled = BiometricAuthHelper.isAppLockEnabled(context),
+            lockOnBackgroundEnabled = BiometricAuthHelper.isLockOnBackgroundEnabled(context),
+            maskBalancesEnabled = BiometricAuthHelper.isMaskBalancesEnabled(context)
         )
-        if (file != null) {
-            val launched = GoogleAuthDriveHelper.launchGoogleDriveBackup(context, file)
-            if (!launched) {
-                onResult(false, "Could not open Google Drive share sheet. Try 'Save Backup File' to save directly into Google Drive.")
+        return dbSnapshot.copy(appPreferences = prefs)
+    }
+
+    private fun formatBackupSummary(prefix: String, snapshot: UserDataSnapshot): String {
+        return "$prefix: ${snapshot.transactions.size} transactions, " +
+            "${snapshot.bankAccounts.size} banks, " +
+            "${snapshot.creditCards.size} cards, " +
+            "${snapshot.recurringItems.size} recurring/loans, " +
+            "${snapshot.borrowedItems.size} lent/splits, " +
+            "${snapshot.budgets.size} budgets, " +
+            "${snapshot.customCategories.size} custom categories."
+    }
+
+    fun backupToGoogleDrive(context: Context, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        viewModelScope.launch(safeHandler) {
+            val snapshot = withContext(Dispatchers.IO) { buildFullSnapshotWithPrefs(context) }
+            val file = withContext(Dispatchers.IO) {
+                GoogleAuthDriveHelper.createBackupJsonFile(context = context, snapshot = snapshot)
             }
-        } else {
-            onResult(false, "Failed to generate backup file.")
+            if (file != null) {
+                val launched = GoogleAuthDriveHelper.launchGoogleDriveBackup(context, file)
+                if (!launched) {
+                    onResult(false, "Could not open Google Drive share sheet. Try 'Save to Drive' to save directly.")
+                } else {
+                    onResult(true, formatBackupSummary("Backup ready", snapshot))
+                }
+            } else {
+                onResult(false, "Failed to generate backup file.")
+            }
         }
     }
 
     fun saveBackupToUri(context: Context, uri: Uri, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         viewModelScope.launch(safeHandler) {
+            val snapshot = withContext(Dispatchers.IO) { buildFullSnapshotWithPrefs(context) }
             val ok = withContext(Dispatchers.IO) {
                 GoogleAuthDriveHelper.saveBackupToUri(
                     context = context,
                     uri = uri,
-                    transactions = allTransactions.value,
-                    bankAccounts = allBankAccounts.value,
-                    creditCards = allCreditCards.value,
-                    recurringItems = allRecurringItems.value,
-                    borrowedItems = allBorrowedItems.value,
-                    budgets = allBudgets.value
+                    snapshot = snapshot
                 )
             }
             if (ok) {
-                onResult(true, "Backup saved successfully! You can restore from this file anytime.")
+                onResult(true, formatBackupSummary("Full backup saved", snapshot))
             } else {
                 onResult(false, "Failed to write backup file to the selected location.")
             }
@@ -756,31 +891,41 @@ class MainViewModel(
     }
 
     fun exportToExcel(context: Context) {
-        val file = ExcelExportHelper.exportToExcel(
-            context = context,
-            transactions = allTransactions.value,
-            bankAccounts = allBankAccounts.value,
-            creditCards = allCreditCards.value,
-            recurringItems = allRecurringItems.value,
-            borrowedItems = allBorrowedItems.value
-        )
-        if (file != null) {
-            ExcelExportHelper.shareExportFile(context, file)
-        }
-    }
-
-    fun restoreUserData(snapshot: UserDataSnapshot, onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch(safeHandler) {
-            try {
-                repository.clearAllData()
-                repository.restoreAllData(
+            val snapshot = withContext(Dispatchers.IO) { repository.getFullBackupSnapshot() }
+            val file = withContext(Dispatchers.IO) {
+                ExcelExportHelper.exportToExcel(
+                    context = context,
                     transactions = snapshot.transactions,
                     bankAccounts = snapshot.bankAccounts,
                     creditCards = snapshot.creditCards,
                     recurringItems = snapshot.recurringItems,
-                    borrowedItems = snapshot.borrowedItems,
-                    budgets = snapshot.budgets
+                    borrowedItems = snapshot.borrowedItems
                 )
+            }
+            if (file != null) {
+                ExcelExportHelper.shareExportFile(context, file)
+            }
+        }
+    }
+
+    fun restoreUserData(
+        snapshot: UserDataSnapshot,
+        context: Context? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch(safeHandler) {
+            try {
+                repository.restoreAllData(snapshot)
+                val prefs = snapshot.appPreferences
+                if (prefs != null) {
+                    _currencySymbol.value = prefs.currencySymbol.ifBlank { "₹" }
+                    if (context != null) {
+                        BiometricAuthHelper.setAppLockEnabled(context, prefs.appLockEnabled)
+                        BiometricAuthHelper.setLockOnBackgroundEnabled(context, prefs.lockOnBackgroundEnabled)
+                        BiometricAuthHelper.setMaskBalancesEnabled(context, prefs.maskBalancesEnabled)
+                    }
+                }
                 onComplete(true)
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -795,11 +940,9 @@ class MainViewModel(
                 GoogleAuthDriveHelper.restoreBackupFromUri(context, uri)
             }
             if (snapshot != null) {
-                val totalItems = snapshot.transactions.size + snapshot.bankAccounts.size +
-                    snapshot.creditCards.size + snapshot.recurringItems.size + snapshot.borrowedItems.size
-                restoreUserData(snapshot) { success ->
+                restoreUserData(snapshot, context) { success ->
                     if (success) {
-                        onResult(true, "Restored $totalItems items from Google Drive backup file.")
+                        onResult(true, formatBackupSummary("Restored full app backup", snapshot))
                     } else {
                         onResult(false, "Failed to import items into database.")
                     }

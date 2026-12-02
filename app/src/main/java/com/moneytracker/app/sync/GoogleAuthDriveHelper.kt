@@ -15,7 +15,9 @@ import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.model.PaymentMethod
+import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringFrequency
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.RecurringType
@@ -39,13 +41,23 @@ data class UserProfile(
     val photoUrl: String = ""
 )
 
+data class AppBackupPreferences(
+    val currencySymbol: String = "₹",
+    val appLockEnabled: Boolean = true,
+    val lockOnBackgroundEnabled: Boolean = true,
+    val maskBalancesEnabled: Boolean = true
+)
+
 data class UserDataSnapshot(
     val transactions: List<TransactionEntity> = emptyList(),
     val bankAccounts: List<BankAccountEntity> = emptyList(),
     val creditCards: List<CreditCardEntity> = emptyList(),
     val recurringItems: List<RecurringItemEntity> = emptyList(),
     val borrowedItems: List<BorrowedItemEntity> = emptyList(),
-    val budgets: List<BudgetEntity> = emptyList()
+    val budgets: List<BudgetEntity> = emptyList(),
+    val customCategories: List<CustomCategoryEntity> = emptyList(),
+    val processedSms: List<ProcessedSmsEntity> = emptyList(),
+    val appPreferences: AppBackupPreferences? = null
 )
 
 object GoogleAuthDriveHelper {
@@ -133,13 +145,16 @@ object GoogleAuthDriveHelper {
         creditCards: List<CreditCardEntity>,
         recurringItems: List<RecurringItemEntity>,
         borrowedItems: List<BorrowedItemEntity>,
-        budgets: List<BudgetEntity> = emptyList()
+        budgets: List<BudgetEntity> = emptyList(),
+        customCategories: List<CustomCategoryEntity> = emptyList(),
+        processedSms: List<ProcessedSmsEntity> = emptyList(),
+        appPreferences: AppBackupPreferences? = null
     ): String {
         val root = JSONObject()
         val now = System.currentTimeMillis()
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(now))
 
-        root.put("version", 5)
+        root.put("version", 7)
         root.put("app", "MoneyTracker")
         root.put("backupDate", dateStr)
         root.put("timestamp", now)
@@ -153,6 +168,8 @@ object GoogleAuthDriveHelper {
             obj.put("amount", tx.amount)
             obj.put("type", tx.type.name)
             obj.put("category", tx.category.name)
+            obj.put("customCategoryName", tx.customCategoryName ?: JSONObject.NULL)
+            obj.put("customCategoryEmoji", tx.customCategoryEmoji ?: JSONObject.NULL)
             obj.put("paymentMethod", tx.paymentMethod.name)
             obj.put("bankAccountId", tx.bankAccountId ?: JSONObject.NULL)
             obj.put("bankName", tx.bankName ?: JSONObject.NULL)
@@ -179,6 +196,7 @@ object GoogleAuthDriveHelper {
             obj.put("initialBalance", bank.initialBalance)
             obj.put("colorHex", bank.colorHex)
             obj.put("isPrimary", bank.isPrimary)
+            obj.put("createdAtMillis", bank.createdAtMillis)
             bankArr.put(obj)
         }
         root.put("bankAccounts", bankArr)
@@ -194,6 +212,8 @@ object GoogleAuthDriveHelper {
             obj.put("creditLimit", card.creditLimit)
             obj.put("billingCycleDay", card.billingCycleDay)
             obj.put("paymentDueDay", card.paymentDueDay)
+            obj.put("cardGradientStart", card.cardGradientStart)
+            obj.put("cardGradientEnd", card.cardGradientEnd)
             obj.put("network", card.network)
             cardArr.put(obj)
         }
@@ -207,6 +227,8 @@ object GoogleAuthDriveHelper {
             obj.put("title", rec.title)
             obj.put("amount", rec.amount)
             obj.put("recurringType", rec.recurringType.name)
+            obj.put("customCategoryName", rec.customCategoryName ?: JSONObject.NULL)
+            obj.put("customCategoryEmoji", rec.customCategoryEmoji ?: JSONObject.NULL)
             obj.put("frequency", rec.frequency.name)
             obj.put("dueDayOfMonth", rec.dueDayOfMonth)
             obj.put("defaultPaymentMethod", rec.defaultPaymentMethod.name)
@@ -244,6 +266,8 @@ object GoogleAuthDriveHelper {
             obj.put("lentMethod", b.lentMethod)
             obj.put("lentBankAccountId", b.lentBankAccountId ?: JSONObject.NULL)
             obj.put("lentBankName", b.lentBankName ?: JSONObject.NULL)
+            obj.put("splitMode", b.splitMode)
+            obj.put("myShareAmount", b.myShareAmount)
             borrowedArr.put(obj)
         }
         root.put("borrowedItems", borrowedArr)
@@ -252,6 +276,7 @@ object GoogleAuthDriveHelper {
         val budgetArr = JSONArray()
         budgets.forEach { b ->
             val obj = JSONObject()
+            obj.put("id", b.id)
             obj.put("categoryName", b.categoryName)
             obj.put("monthlyLimit", b.monthlyLimit)
             obj.put("alertThresholdPercent", b.alertThresholdPercent)
@@ -260,21 +285,73 @@ object GoogleAuthDriveHelper {
             budgetArr.put(obj)
         }
         root.put("budgets", budgetArr)
+
+        // Custom Categories
+        val customCatArr = JSONArray()
+        customCategories.forEach { c ->
+            val obj = JSONObject()
+            obj.put("id", c.id)
+            obj.put("name", c.name)
+            obj.put("emoji", c.emoji)
+            obj.put("colorHex", c.colorHex)
+            obj.put("isExpenseCategory", c.isExpenseCategory)
+            obj.put("isForRecurring", c.isForRecurring)
+            obj.put("createdAtMillis", c.createdAtMillis)
+            customCatArr.put(obj)
+        }
+        root.put("customCategories", customCatArr)
+
+        // Processed SMS
+        val smsArr = JSONArray()
+        processedSms.forEach { s ->
+            val obj = JSONObject()
+            obj.put("smsHash", s.smsHash)
+            obj.put("sender", s.sender)
+            obj.put("body", s.body)
+            obj.put("dateMillis", s.dateMillis)
+            obj.put("parsedAmount", s.parsedAmount)
+            obj.put("detectedType", s.detectedType.name)
+            obj.put("detectedMethod", s.detectedMethod.name)
+            obj.put("detectedMerchant", s.detectedMerchant)
+            obj.put("detectedBankName", s.detectedBankName ?: JSONObject.NULL)
+            obj.put("detectedCardLast4", s.detectedCardLast4 ?: JSONObject.NULL)
+            obj.put("isAdded", s.isAdded)
+            obj.put("isDismissed", s.isDismissed)
+            obj.put("linkedTransactionId", s.linkedTransactionId ?: JSONObject.NULL)
+            smsArr.put(obj)
+        }
+        root.put("processedSms", smsArr)
+
+        // App Preferences
+        if (appPreferences != null) {
+            val prefObj = JSONObject()
+            prefObj.put("currencySymbol", appPreferences.currencySymbol)
+            prefObj.put("appLockEnabled", appPreferences.appLockEnabled)
+            prefObj.put("lockOnBackgroundEnabled", appPreferences.lockOnBackgroundEnabled)
+            prefObj.put("maskBalancesEnabled", appPreferences.maskBalancesEnabled)
+            root.put("appPreferences", prefObj)
+        }
+
         return root.toString(2)
     }
 
     fun saveBackupToUri(
         context: Context,
         uri: Uri,
-        transactions: List<TransactionEntity>,
-        bankAccounts: List<BankAccountEntity>,
-        creditCards: List<CreditCardEntity>,
-        recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>,
-        budgets: List<BudgetEntity> = emptyList()
+        snapshot: UserDataSnapshot
     ): Boolean {
         return try {
-            val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems, budgets)
+            val json = buildBackupJsonString(
+                transactions = snapshot.transactions,
+                bankAccounts = snapshot.bankAccounts,
+                creditCards = snapshot.creditCards,
+                recurringItems = snapshot.recurringItems,
+                borrowedItems = snapshot.borrowedItems,
+                budgets = snapshot.budgets,
+                customCategories = snapshot.customCategories,
+                processedSms = snapshot.processedSms,
+                appPreferences = snapshot.appPreferences
+            )
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -289,15 +366,20 @@ object GoogleAuthDriveHelper {
 
     fun createBackupJsonFile(
         context: Context,
-        transactions: List<TransactionEntity>,
-        bankAccounts: List<BankAccountEntity>,
-        creditCards: List<CreditCardEntity>,
-        recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>,
-        budgets: List<BudgetEntity> = emptyList()
+        snapshot: UserDataSnapshot
     ): File? {
         val now = System.currentTimeMillis()
-        val json = buildBackupJsonString(transactions, bankAccounts, creditCards, recurringItems, borrowedItems, budgets)
+        val json = buildBackupJsonString(
+            transactions = snapshot.transactions,
+            bankAccounts = snapshot.bankAccounts,
+            creditCards = snapshot.creditCards,
+            recurringItems = snapshot.recurringItems,
+            borrowedItems = snapshot.borrowedItems,
+            budgets = snapshot.budgets,
+            customCategories = snapshot.customCategories,
+            processedSms = snapshot.processedSms,
+            appPreferences = snapshot.appPreferences
+        )
         val timestampStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date(now))
         val file = File(context.cacheDir, "MoneyTracker_Backup_$timestampStr.json")
         return try {
@@ -323,10 +405,13 @@ object GoogleAuthDriveHelper {
                     val obj = txArr.getJSONObject(i)
                     txList.add(
                         TransactionEntity(
+                            id = obj.optLong("id", 0L),
                             title = obj.optString("title", "Transaction"),
                             amount = obj.optDouble("amount", 0.0),
                             type = try { TransactionType.valueOf(obj.optString("type", "EXPENSE")) } catch (_: Exception) { TransactionType.EXPENSE },
                             category = try { Category.valueOf(obj.optString("category", "OTHER")) } catch (_: Exception) { Category.OTHER },
+                            customCategoryName = if (obj.has("customCategoryName") && !obj.isNull("customCategoryName")) obj.optString("customCategoryName") else null,
+                            customCategoryEmoji = if (obj.has("customCategoryEmoji") && !obj.isNull("customCategoryEmoji")) obj.optString("customCategoryEmoji") else null,
                             paymentMethod = try { PaymentMethod.valueOf(obj.optString("paymentMethod", "UPI")) } catch (_: Exception) { PaymentMethod.UPI },
                             bankAccountId = if (obj.has("bankAccountId") && !obj.isNull("bankAccountId")) obj.optLong("bankAccountId") else null,
                             bankName = if (obj.has("bankName") && !obj.isNull("bankName")) obj.optString("bankName") else null,
@@ -349,13 +434,15 @@ object GoogleAuthDriveHelper {
                     val obj = bankArr.getJSONObject(i)
                     bankList.add(
                         BankAccountEntity(
+                            id = obj.optLong("id", 0L),
                             bankName = obj.optString("bankName", "Bank"),
                             accountHolder = obj.optString("accountHolder", ""),
                             accountNumberLast4 = obj.optString("accountNumberLast4", ""),
                             accountType = try { BankAccountType.valueOf(obj.optString("accountType", "SAVINGS")) } catch (_: Exception) { BankAccountType.SAVINGS },
                             initialBalance = obj.optDouble("initialBalance", 0.0),
                             colorHex = obj.optString("colorHex", "#10B981"),
-                            isPrimary = obj.optBoolean("isPrimary", false)
+                            isPrimary = obj.optBoolean("isPrimary", false),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
                         )
                     )
                 }
@@ -368,12 +455,15 @@ object GoogleAuthDriveHelper {
                     val obj = cardArr.getJSONObject(i)
                     cardList.add(
                         CreditCardEntity(
+                            id = obj.optLong("id", 0L),
                             cardName = obj.optString("cardName", "Card"),
                             bankName = obj.optString("bankName", ""),
                             last4Digits = obj.optString("last4Digits", "0000"),
                             creditLimit = obj.optDouble("creditLimit", 50000.0),
                             billingCycleDay = obj.optInt("billingCycleDay", 1),
                             paymentDueDay = obj.optInt("paymentDueDay", 20),
+                            cardGradientStart = obj.optLong("cardGradientStart", 0xFF161E29),
+                            cardGradientEnd = obj.optLong("cardGradientEnd", 0xFF1F2A3A),
                             network = obj.optString("network", "VISA")
                         )
                     )
@@ -387,9 +477,12 @@ object GoogleAuthDriveHelper {
                     val obj = recArr.getJSONObject(i)
                     recList.add(
                         RecurringItemEntity(
+                            id = obj.optLong("id", 0L),
                             title = obj.optString("title", "Recurring"),
                             amount = obj.optDouble("amount", 0.0),
                             recurringType = try { RecurringType.valueOf(obj.optString("recurringType", "SUBSCRIPTION")) } catch (_: Exception) { RecurringType.SUBSCRIPTION },
+                            customCategoryName = if (obj.has("customCategoryName") && !obj.isNull("customCategoryName")) obj.optString("customCategoryName") else null,
+                            customCategoryEmoji = if (obj.has("customCategoryEmoji") && !obj.isNull("customCategoryEmoji")) obj.optString("customCategoryEmoji") else null,
                             frequency = try { RecurringFrequency.valueOf(obj.optString("frequency", "MONTHLY")) } catch (_: Exception) { RecurringFrequency.MONTHLY },
                             dueDayOfMonth = obj.optInt("dueDayOfMonth", 1),
                             defaultPaymentMethod = try { PaymentMethod.valueOf(obj.optString("defaultPaymentMethod", "UPI")) } catch (_: Exception) { PaymentMethod.UPI },
@@ -416,6 +509,7 @@ object GoogleAuthDriveHelper {
                     val obj = borrowedArr.getJSONObject(i)
                     borrowedList.add(
                         BorrowedItemEntity(
+                            id = obj.optLong("id", 0L),
                             personName = obj.optString("personName", "Friend"),
                             totalAmount = obj.optDouble("totalAmount", 0.0),
                             amountReceived = obj.optDouble("amountReceived", 0.0),
@@ -429,7 +523,9 @@ object GoogleAuthDriveHelper {
                             notes = obj.optString("notes", ""),
                             lentMethod = obj.optString("lentMethod", "UPI"),
                             lentBankAccountId = if (obj.has("lentBankAccountId") && !obj.isNull("lentBankAccountId")) obj.optLong("lentBankAccountId") else null,
-                            lentBankName = if (obj.has("lentBankName") && !obj.isNull("lentBankName")) obj.optString("lentBankName") else null
+                            lentBankName = if (obj.has("lentBankName") && !obj.isNull("lentBankName")) obj.optString("lentBankName") else null,
+                            splitMode = obj.optString("splitMode", "FULL_PAID"),
+                            myShareAmount = obj.optDouble("myShareAmount", 0.0)
                         )
                     )
                 }
@@ -442,6 +538,7 @@ object GoogleAuthDriveHelper {
                     val obj = budgetArr.getJSONObject(i)
                     budgetList.add(
                         BudgetEntity(
+                            id = obj.optLong("id", 0L),
                             categoryName = obj.optString("categoryName", BudgetEntity.OVERALL_KEY),
                             monthlyLimit = obj.optDouble("monthlyLimit", 0.0),
                             alertThresholdPercent = obj.optInt("alertThresholdPercent", 80),
@@ -452,7 +549,74 @@ object GoogleAuthDriveHelper {
                 }
             }
 
-            UserDataSnapshot(txList, bankList, cardList, recList, borrowedList, budgetList)
+            val customCatList = mutableListOf<CustomCategoryEntity>()
+            val customCatArr = root.optJSONArray("customCategories")
+            if (customCatArr != null) {
+                for (i in 0 until customCatArr.length()) {
+                    val obj = customCatArr.getJSONObject(i)
+                    customCatList.add(
+                        CustomCategoryEntity(
+                            id = obj.optLong("id", 0L),
+                            name = obj.optString("name", "Custom"),
+                            emoji = obj.optString("emoji", "🏷️"),
+                            colorHex = obj.optLong("colorHex", 0xFF10B981),
+                            isExpenseCategory = obj.optBoolean("isExpenseCategory", true),
+                            isForRecurring = obj.optBoolean("isForRecurring", true),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+
+            val smsList = mutableListOf<ProcessedSmsEntity>()
+            val smsArr = root.optJSONArray("processedSms")
+            if (smsArr != null) {
+                for (i in 0 until smsArr.length()) {
+                    val obj = smsArr.getJSONObject(i)
+                    val hash = obj.optString("smsHash", "")
+                    if (hash.isNotBlank()) {
+                        smsList.add(
+                            ProcessedSmsEntity(
+                                smsHash = hash,
+                                sender = obj.optString("sender", "BANK-SMS"),
+                                body = obj.optString("body", ""),
+                                dateMillis = obj.optLong("dateMillis", System.currentTimeMillis()),
+                                parsedAmount = obj.optDouble("parsedAmount", 0.0),
+                                detectedType = try { TransactionType.valueOf(obj.optString("detectedType", "EXPENSE")) } catch (_: Exception) { TransactionType.EXPENSE },
+                                detectedMethod = try { PaymentMethod.valueOf(obj.optString("detectedMethod", "UPI")) } catch (_: Exception) { PaymentMethod.UPI },
+                                detectedMerchant = obj.optString("detectedMerchant", ""),
+                                detectedBankName = if (obj.has("detectedBankName") && !obj.isNull("detectedBankName")) obj.optString("detectedBankName") else null,
+                                detectedCardLast4 = if (obj.has("detectedCardLast4") && !obj.isNull("detectedCardLast4")) obj.optString("detectedCardLast4") else null,
+                                isAdded = obj.optBoolean("isAdded", false),
+                                isDismissed = obj.optBoolean("isDismissed", false),
+                                linkedTransactionId = if (obj.has("linkedTransactionId") && !obj.isNull("linkedTransactionId")) obj.optLong("linkedTransactionId") else null
+                            )
+                        )
+                    }
+                }
+            }
+
+            val prefsObj = root.optJSONObject("appPreferences")
+            val prefs = prefsObj?.let {
+                AppBackupPreferences(
+                    currencySymbol = it.optString("currencySymbol", "₹"),
+                    appLockEnabled = it.optBoolean("appLockEnabled", true),
+                    lockOnBackgroundEnabled = it.optBoolean("lockOnBackgroundEnabled", true),
+                    maskBalancesEnabled = it.optBoolean("maskBalancesEnabled", true)
+                )
+            }
+
+            UserDataSnapshot(
+                transactions = txList,
+                bankAccounts = bankList,
+                creditCards = cardList,
+                recurringItems = recList,
+                borrowedItems = borrowedList,
+                budgets = budgetList,
+                customCategories = customCatList,
+                processedSms = smsList,
+                appPreferences = prefs
+            )
         } catch (e: Exception) {
             e.printStackTrace()
             null

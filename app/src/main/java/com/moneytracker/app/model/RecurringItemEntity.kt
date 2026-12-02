@@ -45,7 +45,9 @@ data class RecurringItemEntity(
 
     val nextDueDateMillis: Long = System.currentTimeMillis(),
     val lastPaidMillis: Long? = null,
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val customCategoryName: String? = null,
+    val customCategoryEmoji: String? = null
 ) {
     val monthsLeftIncludingCurrent: Int
         get() = if (hasEndDuration && totalTenureMonths > 0) {
@@ -53,4 +55,10 @@ data class RecurringItemEntity(
         } else {
             0
         }
+
+    val displayTypeName: String
+        get() = customCategoryName?.takeIf { it.isNotBlank() } ?: recurringType.displayName
+
+    val displayTypeEmoji: String
+        get() = customCategoryEmoji?.takeIf { it.isNotBlank() } ?: if (recurringType.isCredit) "💰" else "🔄"
 }

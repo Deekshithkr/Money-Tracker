@@ -112,12 +112,12 @@ object ExcelExportHelper {
 
         val expensesByCategory = transactions
             .filter { it.type == TransactionType.EXPENSE }
-            .groupBy { it.category }
+            .groupBy { it.displayCategoryName }
 
-        expensesByCategory.forEach { (cat, list) ->
+        expensesByCategory.forEach { (catName, list) ->
             val sum = list.sumOf { it.amount }
             val pct = if (totalExpense > 0) (sum / totalExpense) * 100 else 0.0
-            sb.append(escapeCsv(cat.displayName)).append(",")
+            sb.append(escapeCsv(catName)).append(",")
                 .append(list.size).append(",")
                 .append("%.2f".format(sum)).append(",")
                 .append("%.1f%%".format(pct)).append("\n")
@@ -137,7 +137,7 @@ object ExcelExportHelper {
             sb.append(dateFormat.format(Date(tx.dateMillis))).append(",")
                 .append(escapeCsv(tx.title)).append(",")
                 .append(tx.type.name).append(",")
-                .append(escapeCsv(tx.category.displayName)).append(",")
+                .append(escapeCsv(tx.displayCategoryName)).append(",")
                 .append("%.2f".format(tx.amount)).append(",")
                 .append(escapeCsv(tx.paymentMethod.displayName)).append(",")
                 .append(escapeCsv(bankOrCard)).append(",")
@@ -161,7 +161,7 @@ object ExcelExportHelper {
                 val tenureStr = if (rec.isLoan) "${rec.paidTenureMonths}/${rec.totalTenureMonths} Mos" else "-"
                 val interestStr = if (rec.isLoan) "${rec.interestRatePercent}%" else "-"
                 sb.append(escapeCsv(rec.title)).append(",")
-                    .append(escapeCsv(rec.recurringType.displayName)).append(",")
+                    .append(escapeCsv(rec.displayTypeName)).append(",")
                     .append(if (rec.isLoan) "YES" else "NO").append(",")
                     .append("%.2f".format(rec.amount)).append(",")
                     .append(escapeCsv(rec.frequency.displayName)).append(",")

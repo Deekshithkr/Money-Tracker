@@ -70,7 +70,7 @@ fun AnalyticsScreen(
     onSelectBankFilter: (Long?) -> Unit = {}
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
-    var selectedCategory by remember { mutableStateOf<Category?>(null) }
+    var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
 
     val totalExpense = state.monthlyExpense
     val totalIncome = state.monthlyIncome
@@ -331,13 +331,13 @@ fun AnalyticsScreen(
                                 fontSize = 11.sp
                             )
                         }
-                        if (selectedCategory != null) {
+                        if (selectedCategoryKey != null) {
                             Text(
                                 text = "Reset",
                                 color = PrimaryNeon,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { selectedCategory = null }
+                                modifier = Modifier.clickable { selectedCategoryKey = null }
                             )
                         }
                     }
@@ -347,29 +347,30 @@ fun AnalyticsScreen(
                     AnimatedDonutChart(
                         slices = state.categoryBreakdown,
                         centerAmount = state.monthlyExpense,
-                        selectedCategory = selectedCategory,
-                        currencySymbol = currencySymbol
+                        currencySymbol = currencySymbol,
+                        analyticsSlices = state.categoryAnalytics,
+                        selectedCategoryKey = selectedCategoryKey
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    if (state.categoryBreakdown.isEmpty()) {
+                    if (state.categoryAnalytics.isEmpty()) {
                         Text(
                             text = "No expenses logged for ${state.dateFilter.label}.",
                             color = Color(0xFF64748B),
                             fontSize = 13.sp
                         )
                     } else {
-                        state.categoryBreakdown.forEach { cat ->
+                        state.categoryAnalytics.forEach { cat ->
                             val percent = if (totalExpense > 0) ((cat.totalAmount / totalExpense) * 100).toInt() else 0
-                            val isSelected = selectedCategory == cat.category
+                            val isSelected = selectedCategoryKey == cat.key
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) Color(cat.category.colorHex).copy(alpha = 0.16f) else Color.Transparent)
+                                    .background(if (isSelected) Color(cat.colorHex).copy(alpha = 0.16f) else Color.Transparent)
                                     .clickable {
-                                        selectedCategory = if (isSelected) null else cat.category
+                                        selectedCategoryKey = if (isSelected) null else cat.key
                                     }
                                     .padding(horizontal = 8.dp, vertical = 7.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -382,10 +383,10 @@ fun AnalyticsScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(10.dp)
-                                            .background(Color(cat.category.colorHex), CircleShape)
+                                            .background(Color(cat.colorHex), CircleShape)
                                     )
                                     Text(
-                                        text = "${cat.category.emoji} ${cat.category.displayName}",
+                                        text = "${cat.emoji} ${cat.displayName}",
                                         color = Color.White,
                                         fontSize = 13.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal

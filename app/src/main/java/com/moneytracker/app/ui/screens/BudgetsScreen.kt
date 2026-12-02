@@ -58,9 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.notification.BudgetProgressInfo
 import com.moneytracker.app.notification.BudgetStatusState
 import com.moneytracker.app.ui.DashboardUiState
+import com.moneytracker.app.ui.components.AddCategoryDialog
 import com.moneytracker.app.ui.components.DateFilterBar
 import com.moneytracker.app.ui.theme.BorderDark
 import com.moneytracker.app.ui.theme.ExpenseRed
@@ -78,7 +80,8 @@ fun BudgetsScreen(
     currencySymbol: String,
     isBalanceRevealed: Boolean,
     onRequestRevealBalance: () -> Unit,
-    onSaveBudget: (Category?, Double, Int) -> Unit,
+    onSaveBudget: (Category?, String?, Double, Int) -> Unit,
+    onAddCustomCategory: (name: String, emoji: String, colorHex: Long) -> Unit = { _, _, _ -> },
     onDeleteBudget: (BudgetEntity) -> Unit,
     onPreviousMonth: () -> Unit = {},
     onNextMonth: () -> Unit = {},
@@ -264,13 +267,15 @@ fun BudgetsScreen(
     if (showAddBudgetDialog) {
         AddOrEditBudgetDialog(
             existing = editingBudget,
+            customCategories = state.customCategories.filter { it.isExpenseCategory },
             currencySymbol = currencySymbol,
+            onAddCustomCategory = onAddCustomCategory,
             onDismiss = {
                 showAddBudgetDialog = false
                 editingBudget = null
             },
-            onSave = { category, limit, threshold ->
-                onSaveBudget(category, limit, threshold)
+            onSave = { category, customKey, limit, threshold ->
+                onSaveBudget(category, customKey, limit, threshold)
                 showAddBudgetDialog = false
                 editingBudget = null
             }
@@ -444,12 +449,18 @@ private fun BudgetProgressCard(
 @Composable
 private fun AddOrEditBudgetDialog(
     existing: BudgetEntity?,
+    customCategories: List<CustomCategoryEntity> = emptyList(),
     currencySymbol: String,
+    onAddCustomCategory: (name: String, emoji: String, colorHex: Long) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
-    onSave: (Category?, Double, Int) -> Unit
+    onSave: (Category?, String?, Double, Int) -> Unit
 ) {
     var isOverall by remember { mutableStateOf(existing?.isOverall ?: true) }
     var selectedCategory by remember { mutableStateOf(existing?.categoryEnum ?: Category.FOOD) }
+    var selectedCustomKey by remember {
+        mutableStateOf(if (existing?.isCustomCategory == true) existing.categoryName else null)
+    }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     var limitInput by remember {
         mutableStateOf(existing?.monthlyLimit?.toBigDecimal()?.stripTrailingZeros()?.toPlainString() ?: "")
     }
@@ -503,13 +514,35 @@ private fun AddOrEditBudgetDialog(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(expenseCategories) { cat ->
                             FilterChip(
-                                selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
+                                selected = selectedCustomKey == null && selectedCategory == cat,
+                                onClick = {
+                                    selectedCustomKey = null
+                                    selectedCategory = cat
+                                },
                                 label = { Text("${cat.emoji} ${cat.displayName}", fontSize = 11.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = PrimaryNeon,
                                     selectedLabelColor = Color.White
                                 )
+                            )
+                        }
+                        items(customCategories, key = { "budget_custom_${it.id}_${it.name}" }) { customCat ->
+                            val key = BudgetEntity.customKey(customCat.name, customCat.emoji)
+                            FilterChip(
+                                selected = selectedCustomKey == key,
+                                onClick = { selectedCustomKey = key },
+                                label = { Text("${customCat.emoji} ${customCat.name}", fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryNeon,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showAddCategoryDialog = true },
+                                label = { Text("+ Add Category", color = PrimaryNeon, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                             )
                         }
                     }
@@ -550,7 +583,12 @@ private fun AddOrEditBudgetDialog(
                         formError = true
                         return@Button
                     }
-                    onSave(if (isOverall) null else selectedCategory, parsedLimit, alertThreshold)
+                    onSave(
+                        if (isOverall || selectedCustomKey != null) null else selectedCategory,
+                        if (isOverall) null else selectedCustomKey,
+                        parsedLimit,
+                        alertThreshold
+                    )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
             ) {
@@ -563,4 +601,17 @@ private fun AddOrEditBudgetDialog(
             }
         }
     )
+
+    if (showAddCategoryDialog) {
+        AddCategoryDialog(
+            defaultIsExpense = true,
+            allowTypeToggle = false,
+            titleText = "Add Expense Category",
+            onDismiss = { showAddCategoryDialog = false },
+            onSave = { name, emoji, colorHex, _ ->
+                onAddCustomCategory(name, emoji, colorHex)
+                selectedCustomKey = BudgetEntity.customKey(name, emoji)
+            }
+        )
+    }
 }

@@ -2,6 +2,7 @@ package com.moneytracker.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +19,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -37,15 +41,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,12 +66,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moneytracker.app.model.BankAccountEntity
+import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.RecurringFrequency
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.RecurringType
 import com.moneytracker.app.ui.DashboardUiState
+import com.moneytracker.app.ui.components.AddCategoryDialog
 import com.moneytracker.app.ui.components.LoanProgressCard
 import com.moneytracker.app.ui.theme.BorderDark
 import com.moneytracker.app.ui.theme.ExpenseRed
@@ -79,24 +87,52 @@ import com.moneytracker.app.util.RecurringPaymentState
 import com.moneytracker.app.util.RecurringScheduleHelper
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun RecurringScreen(
     state: DashboardUiState,
     currencySymbol: String,
+    initialTab: Int = 0,
+    isBalanceRevealed: Boolean = true,
     onRecordLoanPayment: (RecurringItemEntity, BankAccountEntity?) -> Unit,
     onAddRecurringItem: (RecurringItemEntity) -> Unit,
     onUpdateRecurringItem: (RecurringItemEntity) -> Unit = {},
-    onDeleteRecurringItem: (RecurringItemEntity) -> Unit = {}
+    onDeleteRecurringItem: (RecurringItemEntity) -> Unit = {},
+    onAddLendMoney: () -> Unit = {},
+    onReceiveRepayment: (BorrowedItemEntity, Double, PaymentMethod, BankAccountEntity?, String) -> Unit = { _, _, _, _, _ -> },
+    onEditBorrowedItem: (BorrowedItemEntity) -> Unit = {},
+    onDeleteBorrowedItem: (BorrowedItemEntity) -> Unit = {},
+    onAddCustomCategory: (name: String, emoji: String, colorHex: Long, isExpense: Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showAddDialog by remember { mutableStateOf(false) }
+    val dueDateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
+    LaunchedEffect(initialTab) {
+        selectedTab = initialTab
+    }
 
+    var showAddDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<RecurringItemEntity?>(null) }
     var deletingItem by remember { mutableStateOf<RecurringItemEntity?>(null) }
+
+    // Money Lent states
+    var lentFilterTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Waiting, 2 = Received
+    var receivingItem by remember { mutableStateOf<BorrowedItemEntity?>(null) }
+    var receiveAmountInput by remember { mutableStateOf("") }
+    var receiveMethod by remember { mutableStateOf(PaymentMethod.UPI) }
+    var receiveBankId by remember { mutableStateOf<Long?>(null) }
+    var receiveNote by remember { mutableStateOf("") }
+    var viewingLentDetails by remember { mutableStateOf<BorrowedItemEntity?>(null) }
+    var editingBorrowed by remember { mutableStateOf<BorrowedItemEntity?>(null) }
+    var deletingBorrowed by remember { mutableStateOf<BorrowedItemEntity?>(null) }
+
+    fun maskableAmount(amount: Double): String {
+        return if (isBalanceRevealed) "$currencySymbol${formatter.format(amount.toLong())}" else "$currencySymbol••••••"
+    }
 
     val activeItems = state.upcomingRecurring
     val allItems = state.allRecurringItems.ifEmpty { activeItems }
@@ -109,12 +145,26 @@ fun RecurringScreen(
         activeItems.filter { RecurringScheduleHelper.getStatus(it).state == RecurringPaymentState.OVERDUE }
     }
 
-    val filteredItems = when (selectedTab) {
+    val filteredRecurringItems = when (selectedTab) {
         1 -> activeItems.filter { it.isLoan } // Loans & EMIs
-        2 -> activeItems.filter { !it.isLoan && !it.recurringType.isCredit } // Subscriptions & Bills
-        3 -> activeItems.filter { it.recurringType.isCredit } // Credits / Salary
-        4 -> allItems.filter { !it.isActive } // Completed
-        else -> activeItems
+        2 -> emptyList() // Lent tab shows Money Lent list
+        3 -> activeItems.filter { !it.isLoan && !it.recurringType.isCredit } // Subscriptions & Bills
+        4 -> activeItems.filter { it.recurringType.isCredit } // Credits / Salary
+        5 -> allItems.filter { !it.isActive } // Done
+        else -> activeItems // All
+    }
+
+    val displayedLentItems = remember(state.borrowedItems, selectedTab, lentFilterTab) {
+        when (selectedTab) {
+            0 -> state.borrowedItems.filter { !it.isSettled } // In All tab, show pending lent receivables
+            2 -> when (lentFilterTab) {
+                1 -> state.borrowedItems.filter { !it.isSettled }
+                2 -> state.borrowedItems.filter { it.isSettled }
+                else -> state.borrowedItems
+            }
+            5 -> state.borrowedItems.filter { it.isSettled } // Done tab includes settled lent items
+            else -> emptyList()
+        }
     }
 
     LazyColumn(
@@ -132,23 +182,23 @@ fun RecurringScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Salary, Loans & Subscriptions",
+                        text = "Salary, Loans, Bills & Money Lent",
                         color = Color(0xFF94A3B8),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "Recurring Cashflows",
+                        text = "Commitments & Lent",
                         color = Color.White,
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
                 ElevatedButton(
-                    onClick = { showAddDialog = true },
+                    onClick = { if (selectedTab == 2) onAddLendMoney() else showAddDialog = true },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.elevatedButtonColors(
                         containerColor = PrimaryNeon,
@@ -157,7 +207,7 @@ fun RecurringScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("New", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(if (selectedTab == 2) "Lend / Split" else "New", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -262,21 +312,22 @@ fun RecurringScreen(
             }
         }
 
-        // Tabs Row: All, Loans & EMIs, Bills, Salary, Done
+        // Tabs Row: All, Loans, Lent, Bills, Salary, Done
         item {
             Spacer(modifier = Modifier.height(16.dp))
-            val tabs = listOf("All", "Loans", "Bills", "Salary", "Done")
-            TabRow(
-                selectedTabIndex = selectedTab,
+            val lentTabLabel = if (state.pendingLentCount > 0) "Lent (${state.pendingLentCount})" else "Lent"
+            val tabs = listOf("All", "Loans", lentTabLabel, "Bills", "Salary", "Done")
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab.coerceIn(0, tabs.lastIndex),
                 containerColor = Color.Transparent,
                 contentColor = PrimaryNeon,
+                edgePadding = 20.dp,
                 indicator = { tabPositions ->
                     TabRowDefaults.SecondaryIndicator(
-                        Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                        Modifier.tabIndicatorOffset(tabPositions[selectedTab.coerceIn(0, tabs.lastIndex)]),
                         color = PrimaryNeon
                     )
-                },
-                modifier = Modifier.padding(horizontal = 20.dp)
+                }
             ) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
@@ -296,7 +347,398 @@ fun RecurringScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        if (filteredItems.isEmpty()) {
+        // Money Lent Summary & Filter Bar (in Lent tab or All tab when lent items exist)
+        if (selectedTab == 2 || (selectedTab == 0 && state.borrowedItems.isNotEmpty())) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Money Lent & Splits",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${state.pendingLentCount} pending • Waiting: ${maskableAmount(state.totalBorrowedPending)}",
+                            color = if (state.overdueLentCount > 0) WarningAmber else PrimaryNeon,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    TextButton(onClick = onAddLendMoney) {
+                        Text("+ Lend / Split", color = PrimaryNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (state.borrowedItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(SurfaceElevated)
+                            .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
+                            .padding(14.dp)
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("Waiting Back", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                    Text(
+                                        text = maskableAmount(state.totalBorrowedPending),
+                                        color = if (state.totalBorrowedPending > 0) WarningAmber else IncomeGreen,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Total Lent", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                    Text(
+                                        text = maskableAmount(state.totalLentAmount),
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Got Back", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                    Text(
+                                        text = maskableAmount(state.totalLentReceived),
+                                        color = IncomeGreen,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (state.overdueLentCount > 0) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "${state.overdueLentCount} repayment${if (state.overdueLentCount > 1) "s" else ""} overdue — tap a card for full details",
+                                    color = ExpenseRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectedTab == 2 && state.borrowedItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val waitingCount = state.borrowedItems.count { !it.isSettled }
+                    val settledCount = state.borrowedItems.count { it.isSettled }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            listOf(
+                                0 to "All (${state.borrowedItems.size})",
+                                1 to "Waiting ($waitingCount)",
+                                2 to "Received ($settledCount)"
+                            )
+                        ) { (tabIdx, label) ->
+                            FilterChip(
+                                selected = lentFilterTab == tabIdx,
+                                onClick = { lentFilterTab = tabIdx },
+                                label = { Text(label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryNeon,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+
+        if (displayedLentItems.isNotEmpty()) {
+            items(displayedLentItems, key = { "lent_${it.id}" }) { item ->
+                val dayMillis = 24L * 60 * 60 * 1000
+                val todayStart = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val dueDayStart = Calendar.getInstance().apply {
+                    timeInMillis = item.dueDateMillis
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val dayDiff = ((dueDayStart - todayStart) / dayMillis).toInt()
+                val statusText = when {
+                    item.isSettled -> "Received Back"
+                    dayDiff < 0 -> "Overdue ${abs(dayDiff)}d"
+                    dayDiff == 0 -> "Due Today"
+                    else -> "Waiting • ${dayDiff}d left"
+                }
+                val statusColor = when {
+                    item.isSettled -> IncomeGreen
+                    dayDiff < 0 -> ExpenseRed
+                    else -> WarningAmber
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SurfaceElevated)
+                        .border(
+                            1.dp,
+                            if (!item.isSettled && dayDiff < 0) ExpenseRed.copy(alpha = 0.55f) else BorderDark,
+                            RoundedCornerShape(16.dp)
+                        )
+                        .clickable { viewingLentDetails = item }
+                        .padding(14.dp)
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = item.personName,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (item.isSplit) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(PrimaryNeon.copy(alpha = 0.2f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Split (${item.splitCount})",
+                                            color = PrimaryNeon,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(statusColor.copy(alpha = 0.18f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = statusText,
+                                        color = statusColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { editingBorrowed = item },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit", tint = Color(0xFF94A3B8), modifier = Modifier.size(15.dp))
+                                }
+
+                                IconButton(
+                                    onClick = { deletingBorrowed = item },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ExpenseRed, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        val lentSource = if (!item.lentBankName.isNullOrBlank()) "${item.lentMethod} (${item.lentBankName})" else item.lentMethod
+                        Text(
+                            text = "Lent on ${dueDateFormat.format(Date(item.dateMillis))} via $lentSource",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "Expected back: ${dueDateFormat.format(Date(item.dueDateMillis))} • via ${item.receiveMethod}",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
+
+                        if (item.splitDetails.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Split: ${item.splitDetails}",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        if (item.notes.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Note: ${item.notes}",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 11.sp,
+                                maxLines = 2
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Waiting Back", color = Color(0xFF64748B), fontSize = 10.sp)
+                                Text(
+                                    text = maskableAmount(item.remainingAmount),
+                                    color = if (item.isSettled) IncomeGreen else WarningAmber,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Received", color = Color(0xFF64748B), fontSize = 10.sp)
+                                Text(
+                                    text = maskableAmount(item.amountReceived),
+                                    color = IncomeGreen,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Total Lent", color = Color(0xFF64748B), fontSize = 10.sp)
+                                Text(
+                                    text = maskableAmount(item.totalAmount),
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        LinearProgressIndicator(
+                            progress = { item.progressPercent },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = IncomeGreen,
+                            trackColor = Color(0xFF334155)
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val historyCount = state.lentTransactionsMap[item.id]?.size ?: 0
+                            TextButton(
+                                onClick = { viewingLentDetails = item },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (historyCount > 0) "View Details ($historyCount) →" else "View Details →",
+                                    color = PrimaryNeon,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            if (!item.isSettled) {
+                                Button(
+                                    onClick = {
+                                        receivingItem = item
+                                        receiveMethod = when (item.receiveMethod) {
+                                            "Cash" -> PaymentMethod.CASH
+                                            "Bank Transfer", "Net Banking" -> PaymentMethod.NET_BANKING
+                                            else -> PaymentMethod.UPI
+                                        }
+                                        receiveBankId = item.lentBankAccountId ?: state.bankAccounts.firstOrNull()?.id
+                                        receiveNote = ""
+                                        receiveAmountInput = if (item.isSplit && item.splitCount > 0 && item.amountReceived == 0.0) {
+                                            "%.2f".format(Locale.US, item.totalAmount / item.splitCount)
+                                        } else {
+                                            item.remainingAmount.toBigDecimal().stripTrailingZeros().toPlainString()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = IncomeGreen),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Receive Payment", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (selectedTab == 2) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SurfaceElevated)
+                        .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
+                        .clickable { onAddLendMoney() }
+                        .padding(22.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(28.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (state.borrowedItems.isEmpty()) "No money lent or splits tracked yet" else "No items match this filter",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Tap '+ Lend / Split' to track money lent to friends or bill splits.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedTab != 2 && filteredRecurringItems.isEmpty() && displayedLentItems.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier
@@ -310,7 +752,7 @@ fun RecurringScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (selectedTab == 4) "No completed items yet" else "No recurring items found",
+                            text = if (selectedTab == 5) "No completed items yet" else "No recurring items found",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
@@ -325,8 +767,20 @@ fun RecurringScreen(
                     }
                 }
             }
-        } else {
-            items(filteredItems, key = { it.id }) { item ->
+        } else if (filteredRecurringItems.isNotEmpty()) {
+            if (selectedTab == 0 && displayedLentItems.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Recurring Bills, Loans & Salary",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            items(filteredRecurringItems, key = { "rec_${it.id}" }) { item ->
                 val linkedBank = state.bankAccounts.find { it.id == item.linkedBankAccountId }
                 if (item.isLoan) {
                     LoanProgressCard(
@@ -357,7 +811,9 @@ fun RecurringScreen(
             existingItem = null,
             bankAccounts = state.bankAccounts,
             creditCards = state.creditCards,
+            customCategories = state.customCategories,
             currencySymbol = currencySymbol,
+            onAddCustomCategory = onAddCustomCategory,
             onDismiss = { showAddDialog = false },
             onSave = { entity ->
                 onAddRecurringItem(entity)
@@ -372,7 +828,9 @@ fun RecurringScreen(
             existingItem = item,
             bankAccounts = state.bankAccounts,
             creditCards = state.creditCards,
+            customCategories = state.customCategories,
             currencySymbol = currencySymbol,
+            onAddCustomCategory = onAddCustomCategory,
             onDismiss = { editingItem = null },
             onSave = { updated ->
                 onUpdateRecurringItem(updated)
@@ -417,6 +875,176 @@ fun RecurringScreen(
             }
         )
     }
+
+    // Receive Repayment Dialog
+    receivingItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { receivingItem = null },
+            containerColor = Color(0xFF1E293B),
+            title = { Text("Record Repayment", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "Enter amount received back from ${item.personName}:",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Waiting to receive: $currencySymbol${formatter.format(item.remainingAmount.toLong())} (of $currencySymbol${formatter.format(item.totalAmount.toLong())})",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = receiveAmountInput,
+                        onValueChange = { receiveAmountInput = it },
+                        label = { Text("Amount Received ($currencySymbol)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("Received Via:", color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(PaymentMethod.UPI, PaymentMethod.CASH, PaymentMethod.NET_BANKING)) { method ->
+                            FilterChip(
+                                selected = receiveMethod == method,
+                                onClick = { receiveMethod = method },
+                                label = { Text("${method.icon} ${method.displayName}", fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryNeon,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+                    if (receiveMethod != PaymentMethod.CASH && state.bankAccounts.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Deposit to Bank Account:", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(state.bankAccounts) { bank ->
+                                FilterChip(
+                                    selected = receiveBankId == bank.id,
+                                    onClick = { receiveBankId = if (receiveBankId == bank.id) null else bank.id },
+                                    label = { Text(bank.bankName, fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = IncomeGreen,
+                                        selectedLabelColor = Color.White
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = receiveNote,
+                        onValueChange = { receiveNote = it },
+                        label = { Text("Note (optional)") },
+                        placeholder = { Text("e.g. Part 1 via GPay") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parsed = receiveAmountInput.replace(",", "").trim().toDoubleOrNull() ?: 0.0
+                        if (parsed > 0) {
+                            val chosenBank = if (receiveMethod != PaymentMethod.CASH) {
+                                state.bankAccounts.find { it.id == receiveBankId }
+                            } else null
+                            onReceiveRepayment(item, parsed, receiveMethod, chosenBank, receiveNote.trim())
+                        }
+                        receivingItem = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = IncomeGreen)
+                ) {
+                    Text("Confirm Received")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { receivingItem = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Lent Item Details Dialog
+    viewingLentDetails?.let { item ->
+        val linkedTxs = state.lentTransactionsMap[item.id].orEmpty()
+        LentItemDetailsDialog(
+            item = item,
+            linkedTransactions = linkedTxs,
+            currencySymbol = currencySymbol,
+            isBalanceRevealed = isBalanceRevealed,
+            onDismiss = { viewingLentDetails = null },
+            onReceivePayment = {
+                viewingLentDetails = null
+                receivingItem = item
+                receiveMethod = when (item.receiveMethod) {
+                    "Cash" -> PaymentMethod.CASH
+                    "Bank Transfer", "Net Banking" -> PaymentMethod.NET_BANKING
+                    else -> PaymentMethod.UPI
+                }
+                receiveBankId = item.lentBankAccountId ?: state.bankAccounts.firstOrNull()?.id
+                receiveNote = ""
+                receiveAmountInput = item.remainingAmount.toBigDecimal().stripTrailingZeros().toPlainString()
+            },
+            onEdit = {
+                viewingLentDetails = null
+                editingBorrowed = item
+            }
+        )
+    }
+
+    // Edit Lent Item Dialog
+    editingBorrowed?.let { item ->
+        EditBorrowedDialog(
+            item = item,
+            onDismiss = { editingBorrowed = null },
+            onSave = { updated ->
+                onEditBorrowedItem(updated)
+                editingBorrowed = null
+            }
+        )
+    }
+
+    // Delete Lent Item Dialog
+    deletingBorrowed?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deletingBorrowed = null },
+            containerColor = Color(0xFF1E293B),
+            title = { Text("Delete Lent Record?", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Are you sure you want to delete the money lent record for ${item.personName}?",
+                    color = Color(0xFFCBD5E1)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBorrowedItem(item)
+                        deletingBorrowed = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed)
+                ) {
+                    Text("Delete", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBorrowed = null }) {
+                    Text("Cancel", color = Color(0xFF94A3B8))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -424,7 +1052,9 @@ private fun AddOrEditRecurringDialog(
     existingItem: RecurringItemEntity?,
     bankAccounts: List<BankAccountEntity>,
     creditCards: List<CreditCardEntity>,
+    customCategories: List<CustomCategoryEntity> = emptyList(),
     currencySymbol: String,
+    onAddCustomCategory: (name: String, emoji: String, colorHex: Long, isExpense: Boolean) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (RecurringItemEntity) -> Unit
 ) {
@@ -432,6 +1062,9 @@ private fun AddOrEditRecurringDialog(
     var amount by remember { mutableStateOf(existingItem?.amount?.toBigDecimal()?.stripTrailingZeros()?.toPlainString() ?: "") }
     var dueDay by remember { mutableStateOf((existingItem?.dueDayOfMonth ?: 5).toString()) }
     var selectedType by remember { mutableStateOf(existingItem?.recurringType ?: RecurringType.PERSONAL_LOAN_EMI) }
+    var selectedCustomName by remember { mutableStateOf(existingItem?.customCategoryName) }
+    var selectedCustomEmoji by remember { mutableStateOf(existingItem?.customCategoryEmoji) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     var hasEndDuration by remember { mutableStateOf(existingItem?.hasEndDuration ?: true) }
     var monthsLeftInput by remember {
         mutableStateOf(
@@ -446,9 +1079,11 @@ private fun AddOrEditRecurringDialog(
     var interestRate by remember { mutableStateOf((existingItem?.interestRatePercent ?: 9.5).toString()) }
     var formError by remember { mutableStateOf(false) }
 
-    val isLoanType = selectedType == RecurringType.HOME_LOAN_EMI ||
-        selectedType == RecurringType.CAR_LOAN_EMI ||
-        selectedType == RecurringType.PERSONAL_LOAN_EMI
+    val isLoanType = selectedCustomName == null && (
+        selectedType == RecurringType.HOME_LOAN_EMI ||
+            selectedType == RecurringType.CAR_LOAN_EMI ||
+            selectedType == RecurringType.PERSONAL_LOAN_EMI
+        )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -467,12 +1102,14 @@ private fun AddOrEditRecurringDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Select Type", color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Select Category / Type", color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(RecurringType.values()) { rType ->
                         FilterChip(
-                            selected = selectedType == rType,
+                            selected = selectedCustomName == null && selectedType == rType,
                             onClick = {
+                                selectedCustomName = null
+                                selectedCustomEmoji = null
                                 selectedType = rType
                                 if (rType.isCredit) {
                                     hasEndDuration = false
@@ -483,6 +1120,33 @@ private fun AddOrEditRecurringDialog(
                                 selectedContainerColor = if (rType.isCredit) IncomeGreen else PrimaryNeon,
                                 selectedLabelColor = Color.White
                             )
+                        )
+                    }
+                    items(customCategories, key = { "rec_custom_${it.id}_${it.name}" }) { customCat ->
+                        val isCreditCat = !customCat.isExpenseCategory
+                        val isSelected = selectedCustomName.equals(customCat.name, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedCustomName = customCat.name
+                                selectedCustomEmoji = customCat.emoji
+                                selectedType = if (isCreditCat) RecurringType.SALARY else RecurringType.UTILITY_BILL
+                                if (isCreditCat) {
+                                    hasEndDuration = false
+                                }
+                            },
+                            label = { Text("${customCat.emoji} ${customCat.name}", fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (isCreditCat) IncomeGreen else PrimaryNeon,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showAddCategoryDialog = true },
+                            label = { Text("+ Add Category", color = PrimaryNeon, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                         )
                     }
                 }
@@ -683,7 +1347,9 @@ private fun AddOrEditRecurringDialog(
                         paidTenureMonths = paidCount,
                         interestRatePercent = parsedInterest,
                         nextDueDateMillis = nextDue,
-                        isActive = if (hasEndDuration) paidCount < totalTenure else true
+                        isActive = if (hasEndDuration) paidCount < totalTenure else true,
+                        customCategoryName = selectedCustomName,
+                        customCategoryEmoji = selectedCustomEmoji
                     )
                     onSave(entity)
                 },
@@ -698,6 +1364,24 @@ private fun AddOrEditRecurringDialog(
             }
         }
     )
+
+    if (showAddCategoryDialog) {
+        AddCategoryDialog(
+            defaultIsExpense = !selectedType.isCredit,
+            allowTypeToggle = true,
+            titleText = "Add Recurring Category",
+            onDismiss = { showAddCategoryDialog = false },
+            onSave = { name, emoji, colorHex, isExpense ->
+                onAddCustomCategory(name, emoji, colorHex, isExpense)
+                selectedCustomName = name
+                selectedCustomEmoji = emoji
+                selectedType = if (isExpense) RecurringType.UTILITY_BILL else RecurringType.SALARY
+                if (!isExpense) {
+                    hasEndDuration = false
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -765,7 +1449,7 @@ fun RecurringGeneralRow(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(if (isCredit) "💰" else if (isOverdue) "⚠️" else "🔄", fontSize = 18.sp)
+                    Text(if (isOverdue) "⚠️" else item.displayTypeEmoji, fontSize = 18.sp)
                 }
 
                 Column {
@@ -776,7 +1460,7 @@ fun RecurringGeneralRow(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${statusInfo.detailText} • Due ${dateFormat.format(Date(item.nextDueDateMillis))}",
+                        text = "${item.displayTypeName} • ${statusInfo.detailText} • Due ${dateFormat.format(Date(item.nextDueDateMillis))}",
                         color = if (isOverdue) Color(0xFFFCA5A5) else Color(0xFF94A3B8),
                         fontSize = 11.sp
                     )

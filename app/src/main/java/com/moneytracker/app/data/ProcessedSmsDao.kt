@@ -13,6 +13,12 @@ interface ProcessedSmsDao {
     @Query("SELECT * FROM processed_sms ORDER BY dateMillis DESC")
     fun getAllSms(): Flow<List<ProcessedSmsEntity>>
 
+    @Query("SELECT * FROM processed_sms ORDER BY dateMillis DESC")
+    suspend fun getAllSnapshot(): List<ProcessedSmsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ProcessedSmsEntity>)
+
     @Query("SELECT * FROM processed_sms WHERE isDismissed = 0 ORDER BY isAdded ASC, dateMillis DESC")
     fun getVisibleSms(): Flow<List<ProcessedSmsEntity>>
 

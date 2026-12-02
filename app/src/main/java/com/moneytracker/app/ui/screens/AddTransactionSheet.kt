@@ -54,10 +54,12 @@ import androidx.compose.ui.unit.sp
 import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
+import com.moneytracker.app.ui.components.AddCategoryDialog
 import com.moneytracker.app.ui.theme.BorderDark
 import com.moneytracker.app.ui.theme.ExpenseRed
 import com.moneytracker.app.ui.theme.IncomeGreen
@@ -77,11 +79,13 @@ fun AddTransactionSheet(
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     creditCards: List<CreditCardEntity>,
     bankAccounts: List<BankAccountEntity> = emptyList(),
+    customCategories: List<CustomCategoryEntity> = emptyList(),
     currencySymbol: String = "₹",
     defaultType: TransactionType = TransactionType.EXPENSE,
     editingTransaction: TransactionEntity? = null,
     prefillSms: ProcessedSmsEntity? = null,
     onLendMoneySelected: (() -> Unit)? = null,
+    onAddCustomCategory: (name: String, emoji: String, colorHex: Long, isExpense: Boolean) -> Unit = { _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -98,7 +102,9 @@ fun AddTransactionSheet(
         newAccountTypeChoice: String?,
         newAccountName: String?,
         newAccountLast4: String?,
-        newCardLimit: Double
+        newCardLimit: Double,
+        customCategoryName: String?,
+        customCategoryEmoji: String?
     ) -> Unit
 ) {
     val initialType = editingTransaction?.type ?: prefillSms?.detectedType ?: defaultType
@@ -158,6 +164,9 @@ fun AddTransactionSheet(
     var title by remember { mutableStateOf(initialTitle) }
     var amount by remember { mutableStateOf(initialAmount) }
     var selectedCategory by remember { mutableStateOf(initialCategory) }
+    var selectedCustomCategoryName by remember { mutableStateOf(editingTransaction?.customCategoryName) }
+    var selectedCustomCategoryEmoji by remember { mutableStateOf(editingTransaction?.customCategoryEmoji) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     var selectedPaymentMethod by remember { mutableStateOf(initialMethod) }
     var selectedCreditCardId by remember { mutableStateOf(matchedCardId) }
     var selectedBankAccountId by remember { mutableStateOf(matchedBankId) }
@@ -336,6 +345,8 @@ fun AddTransactionSheet(
                         .background(if (type == TransactionType.EXPENSE) ExpenseRed else Color.Transparent)
                         .clickable {
                             type = TransactionType.EXPENSE
+                            selectedCustomCategoryName = null
+                            selectedCustomCategoryEmoji = null
                             if (!selectedCategory.isExpenseCategory) selectedCategory = Category.FOOD
                         }
                         .padding(vertical = 10.dp),
@@ -356,6 +367,8 @@ fun AddTransactionSheet(
                         .background(if (type == TransactionType.INCOME) IncomeGreen else Color.Transparent)
                         .clickable {
                             type = TransactionType.INCOME
+                            selectedCustomCategoryName = null
+                            selectedCustomCategoryEmoji = null
                             if (selectedCategory.isExpenseCategory) selectedCategory = Category.SALARY
                         }
                         .padding(vertical = 10.dp),
@@ -499,17 +512,49 @@ fun AddTransactionSheet(
             val availableCategories = Category.values().filter {
                 if (type == TransactionType.INCOME) !it.isExpenseCategory || it == Category.OTHER else it.isExpenseCategory
             }
+            val matchingCustomCategories = customCategories.filter {
+                it.isExpenseCategory == (type != TransactionType.INCOME)
+            }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(availableCategories) { cat ->
                     FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
+                        selected = selectedCustomCategoryName == null && selectedCategory == cat,
+                        onClick = {
+                            selectedCustomCategoryName = null
+                            selectedCustomCategoryEmoji = null
+                            selectedCategory = cat
+                        },
                         label = { Text("${cat.emoji} ${cat.displayName}") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Color(cat.colorHex).copy(alpha = 0.35f),
                             selectedLabelColor = Color.White
                         )
+                    )
+                }
+
+                items(matchingCustomCategories, key = { "custom_cat_${it.id}_${it.name}" }) { customCat ->
+                    val isSelected = selectedCustomCategoryName.equals(customCat.name, ignoreCase = true)
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            selectedCustomCategoryName = customCat.name
+                            selectedCustomCategoryEmoji = customCat.emoji
+                            selectedCategory = Category.OTHER
+                        },
+                        label = { Text("${customCat.emoji} ${customCat.name}") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(customCat.colorHex).copy(alpha = 0.35f),
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = { showAddCategoryDialog = true },
+                        label = { Text("+ Add Category", color = PrimaryNeon, fontWeight = FontWeight.Bold) }
                     )
                 }
             }
@@ -655,7 +700,9 @@ fun AddTransactionSheet(
                             effectiveNewChoice,
                             if (effectiveNewChoice != null) newAccountName.trim() else null,
                             if (effectiveNewChoice != null) newAccountLast4.trim() else null,
-                            parsedLimit
+                            parsedLimit,
+                            selectedCustomCategoryName,
+                            selectedCustomCategoryEmoji
                         )
                         onDismiss()
                     } else {
@@ -715,5 +762,20 @@ fun AddTransactionSheet(
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+
+    if (showAddCategoryDialog) {
+        AddCategoryDialog(
+            defaultIsExpense = type != TransactionType.INCOME,
+            allowTypeToggle = false,
+            titleText = if (type == TransactionType.INCOME) "Add Income Category" else "Add Expense Category",
+            onDismiss = { showAddCategoryDialog = false },
+            onSave = { name, emoji, colorHex, isExpense ->
+                onAddCustomCategory(name, emoji, colorHex, isExpense)
+                selectedCustomCategoryName = name
+                selectedCustomCategoryEmoji = emoji
+                selectedCategory = Category.OTHER
+            }
+        )
     }
 }

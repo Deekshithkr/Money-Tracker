@@ -14,6 +14,9 @@ interface CreditCardDao {
     @Query("SELECT * FROM credit_cards ORDER BY id ASC")
     fun getAllCards(): Flow<List<CreditCardEntity>>
 
+    @Query("SELECT * FROM credit_cards ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<CreditCardEntity>
+
     @Query("SELECT * FROM credit_cards WHERE id = :id LIMIT 1")
     suspend fun getCardById(id: Long): CreditCardEntity?
 

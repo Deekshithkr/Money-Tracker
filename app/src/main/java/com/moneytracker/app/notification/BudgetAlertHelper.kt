@@ -35,13 +35,30 @@ object BudgetAlertHelper {
     const val CHANNEL_ID = "budget_threshold_alerts"
 
     fun evaluateBudget(budget: BudgetEntity, currentMonthExpenses: List<TransactionEntity>): BudgetProgressInfo {
-        val spent = if (budget.isOverall) {
-            currentMonthExpenses.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
-        } else {
-            val targetCat = budget.categoryEnum
-            currentMonthExpenses
-                .filter { it.type == TransactionType.EXPENSE && it.category == targetCat }
-                .sumOf { it.amount }
+        val spent = when {
+            budget.isOverall -> {
+                currentMonthExpenses.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+            }
+            budget.isCustomCategory -> {
+                val customLabel = budget.customCategoryLabel
+                currentMonthExpenses
+                    .filter {
+                        it.type == TransactionType.EXPENSE &&
+                            !customLabel.isNullOrBlank() &&
+                            it.customCategoryName.equals(customLabel, ignoreCase = true)
+                    }
+                    .sumOf { it.amount }
+            }
+            else -> {
+                val targetCat = budget.categoryEnum
+                currentMonthExpenses
+                    .filter {
+                        it.type == TransactionType.EXPENSE &&
+                            it.customCategoryName.isNullOrBlank() &&
+                            it.category == targetCat
+                    }
+                    .sumOf { it.amount }
+            }
         }
         val limit = budget.monthlyLimit.coerceAtLeast(1.0)
         val ratio = (spent / limit).toFloat().coerceAtLeast(0f)

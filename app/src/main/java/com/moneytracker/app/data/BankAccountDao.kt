@@ -14,6 +14,12 @@ interface BankAccountDao {
     @Query("SELECT * FROM bank_accounts ORDER BY isPrimary DESC, id ASC")
     fun getAllBankAccounts(): Flow<List<BankAccountEntity>>
 
+    @Query("SELECT * FROM bank_accounts ORDER BY isPrimary DESC, id ASC")
+    suspend fun getAllSnapshot(): List<BankAccountEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(banks: List<BankAccountEntity>)
+
     @Query("SELECT * FROM bank_accounts WHERE id = :id")
     suspend fun getBankAccountById(id: Long): BankAccountEntity?
 

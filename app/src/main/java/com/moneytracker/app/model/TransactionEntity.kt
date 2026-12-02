@@ -20,5 +20,13 @@ data class TransactionEntity(
     val isRecurring: Boolean = false,
     val recurringItemId: Long? = null,
     val borrowedItemId: Long? = null,
-    val smsHash: String? = null
-)
+    val smsHash: String? = null,
+    val customCategoryName: String? = null,
+    val customCategoryEmoji: String? = null
+) {
+    val displayCategoryName: String
+        get() = customCategoryName?.takeIf { it.isNotBlank() } ?: category.displayName
+
+    val displayCategoryEmoji: String
+        get() = customCategoryEmoji?.takeIf { it.isNotBlank() } ?: category.emoji
+}

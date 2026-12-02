@@ -14,6 +14,9 @@ interface RecurringDao {
     @Query("SELECT * FROM recurring_items ORDER BY isActive DESC, nextDueDateMillis ASC")
     fun getAllRecurringItems(): Flow<List<RecurringItemEntity>>
 
+    @Query("SELECT * FROM recurring_items ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<RecurringItemEntity>
+
     @Query("SELECT * FROM recurring_items WHERE isActive = 1 ORDER BY nextDueDateMillis ASC")
     fun getActiveRecurringItems(): Flow<List<RecurringItemEntity>>
 

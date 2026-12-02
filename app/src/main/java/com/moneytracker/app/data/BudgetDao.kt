@@ -14,6 +14,12 @@ interface BudgetDao {
     @Query("SELECT * FROM budgets ORDER BY CASE WHEN categoryName = 'OVERALL' THEN 0 ELSE 1 END, id ASC")
     fun getAllBudgets(): Flow<List<BudgetEntity>>
 
+    @Query("SELECT * FROM budgets ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<BudgetEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(budgets: List<BudgetEntity>)
+
     @Query("SELECT * FROM budgets WHERE isActive = 1")
     suspend fun getActiveBudgetsSnapshot(): List<BudgetEntity>
 

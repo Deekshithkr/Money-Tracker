@@ -82,4 +82,33 @@ class BudgetAlertHelperTest {
         assertEquals(80, info.percentUsed)
         assertEquals(BudgetStatusState.ALMOST_COMPLETE, info.state)
     }
+
+    @Test
+    fun `custom category budget matches only matching customCategoryName`() {
+        val petBudget = BudgetEntity(
+            id = 3L,
+            categoryName = BudgetEntity.customKey("Pet Care", "🐾"),
+            monthlyLimit = 2000.0,
+            alertThresholdPercent = 80
+        )
+
+        val petTx = TransactionEntity(
+            title = "Vet visit",
+            amount = 1700.0,
+            type = TransactionType.EXPENSE,
+            category = Category.OTHER,
+            paymentMethod = PaymentMethod.UPI,
+            customCategoryName = "Pet Care",
+            customCategoryEmoji = "🐾"
+        )
+
+        val info = BudgetAlertHelper.evaluateBudget(
+            petBudget,
+            listOf(petTx, tx(500.0, category = Category.OTHER))
+        )
+
+        assertEquals(1700.0, info.spentAmount, 0.01)
+        assertEquals(85, info.percentUsed)
+        assertEquals(BudgetStatusState.ALMOST_COMPLETE, info.state)
+    }
 }

@@ -6,12 +6,14 @@ import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.model.PaymentMethod
 import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.RecurringType
 import com.moneytracker.app.model.TransactionEntity
 import com.moneytracker.app.model.TransactionType
+import com.moneytracker.app.sync.UserDataSnapshot
 import com.moneytracker.app.util.RecurringScheduleHelper
 import kotlinx.coroutines.flow.Flow
 
@@ -23,7 +25,8 @@ class MoneyTrackerRepository(
     private val borrowedDao: BorrowedDao,
     private val bankAccountDao: BankAccountDao,
     private val processedSmsDao: ProcessedSmsDao,
-    private val budgetDao: BudgetDao
+    private val budgetDao: BudgetDao,
+    private val customCategoryDao: CustomCategoryDao
 ) {
     val allTransactions: Flow<List<TransactionEntity>> = transactionDao.getAllTransactions()
     val recentTransactions: Flow<List<TransactionEntity>> = transactionDao.getRecentTransactions(25)
@@ -37,6 +40,7 @@ class MoneyTrackerRepository(
     val activeBorrowedItems: Flow<List<BorrowedItemEntity>> = borrowedDao.getActiveBorrowedItems()
     val visibleSmsMessages: Flow<List<ProcessedSmsEntity>> = processedSmsDao.getVisibleSms()
     val allBudgets: Flow<List<BudgetEntity>> = budgetDao.getAllBudgets()
+    val allCustomCategories: Flow<List<CustomCategoryEntity>> = customCategoryDao.getAllCustomCategories()
 
     fun getCategorySpending(startTime: Long, endTime: Long): Flow<List<CategorySpend>> =
         transactionDao.getCategorySpending(startTime, endTime)
@@ -203,6 +207,61 @@ class MoneyTrackerRepository(
         newId
     }
 
+    suspend fun addSplitBorrowedItems(
+        items: List<BorrowedItemEntity>,
+        myShareAmount: Double = 0.0,
+        lentMethod: String = "UPI",
+        lentBankAccountId: Long? = null,
+        lentBankName: String? = null,
+        lentDateMillis: Long = System.currentTimeMillis(),
+        recordOutgoingTransaction: Boolean = true,
+        splitNote: String = ""
+    ) = database.withTransaction {
+        val pm = when (lentMethod) {
+            "Cash" -> PaymentMethod.CASH
+            "Bank Transfer", "Net Banking" -> PaymentMethod.NET_BANKING
+            else -> PaymentMethod.UPI
+        }
+        val effectiveBankId = if (pm != PaymentMethod.CASH) lentBankAccountId else null
+        val effectiveBankName = if (pm != PaymentMethod.CASH) lentBankName else null
+
+        if (recordOutgoingTransaction && myShareAmount > 0.0) {
+            transactionDao.insert(
+                TransactionEntity(
+                    title = if (splitNote.isNotBlank()) "My Share: $splitNote" else "My Share (Split Bill)",
+                    amount = myShareAmount,
+                    type = TransactionType.EXPENSE,
+                    category = Category.OTHER,
+                    paymentMethod = pm,
+                    bankAccountId = effectiveBankId,
+                    bankName = effectiveBankName,
+                    dateMillis = lentDateMillis,
+                    note = "Personal share from split bill"
+                )
+            )
+        }
+
+        items.forEach { item ->
+            val newId = borrowedDao.insert(item)
+            if (recordOutgoingTransaction && item.totalAmount > 0.0) {
+                transactionDao.insert(
+                    TransactionEntity(
+                        title = "Lent to ${item.personName}",
+                        amount = item.totalAmount,
+                        type = TransactionType.TRANSFER,
+                        category = Category.OTHER,
+                        paymentMethod = pm,
+                        bankAccountId = effectiveBankId,
+                        bankName = effectiveBankName,
+                        dateMillis = item.dateMillis,
+                        note = if (item.notes.isNotBlank()) "Money lent: ${item.notes}" else "Money lent (${item.lentMethod})",
+                        borrowedItemId = newId
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun updateBorrowedItem(item: BorrowedItemEntity) =
         borrowedDao.update(item)
 
@@ -299,7 +358,9 @@ class MoneyTrackerRepository(
                 dateMillis = now,
                 note = if (item.recurringType.isCredit) "Recurring credit received" else "Recurring payment settled",
                 isRecurring = true,
-                recurringItemId = item.id
+                recurringItemId = item.id,
+                customCategoryName = item.customCategoryName,
+                customCategoryEmoji = item.customCategoryEmoji
             )
         )
     }
@@ -378,23 +439,51 @@ class MoneyTrackerRepository(
     suspend fun getActiveBudgetsSnapshot(): List<BudgetEntity> =
         budgetDao.getActiveBudgetsSnapshot()
 
+    suspend fun addCustomCategory(category: CustomCategoryEntity): Long {
+        val existing = customCategoryDao.getByNameAndKind(category.name.trim(), category.isExpenseCategory)
+        return if (existing != null) {
+            customCategoryDao.update(
+                existing.copy(
+                    emoji = category.emoji,
+                    colorHex = category.colorHex,
+                    isForRecurring = existing.isForRecurring || category.isForRecurring
+                )
+            )
+            existing.id
+        } else {
+            customCategoryDao.insert(category.copy(name = category.name.trim()))
+        }
+    }
+
+    suspend fun deleteCustomCategory(category: CustomCategoryEntity) =
+        customCategoryDao.delete(category)
+
+    suspend fun getFullBackupSnapshot(): UserDataSnapshot = database.withTransaction {
+        UserDataSnapshot(
+            transactions = transactionDao.getAllSnapshot(),
+            bankAccounts = bankAccountDao.getAllSnapshot(),
+            creditCards = creditCardDao.getAllSnapshot(),
+            recurringItems = recurringDao.getAllSnapshot(),
+            borrowedItems = borrowedDao.getAllSnapshot(),
+            budgets = budgetDao.getAllSnapshot(),
+            customCategories = customCategoryDao.getAllSnapshot(),
+            processedSms = processedSmsDao.getAllSnapshot()
+        )
+    }
+
     suspend fun clearAllData() {
         database.clearAllData()
     }
 
-    suspend fun restoreAllData(
-        transactions: List<TransactionEntity>,
-        bankAccounts: List<BankAccountEntity>,
-        creditCards: List<CreditCardEntity>,
-        recurringItems: List<RecurringItemEntity>,
-        borrowedItems: List<BorrowedItemEntity>,
-        budgets: List<BudgetEntity> = emptyList()
-    ) = database.withTransaction {
-        if (transactions.isNotEmpty()) transactionDao.insertAll(transactions)
-        if (creditCards.isNotEmpty()) creditCardDao.insertAll(creditCards)
-        if (recurringItems.isNotEmpty()) recurringDao.insertAll(recurringItems)
-        bankAccounts.forEach { bankAccountDao.insertBankAccount(it) }
-        borrowedItems.forEach { borrowedDao.insert(it) }
-        budgets.forEach { budgetDao.insert(it) }
+    suspend fun restoreAllData(snapshot: UserDataSnapshot) = database.withTransaction {
+        database.clearAllData()
+        if (snapshot.bankAccounts.isNotEmpty()) bankAccountDao.insertAll(snapshot.bankAccounts)
+        if (snapshot.creditCards.isNotEmpty()) creditCardDao.insertAll(snapshot.creditCards)
+        if (snapshot.recurringItems.isNotEmpty()) recurringDao.insertAll(snapshot.recurringItems)
+        if (snapshot.borrowedItems.isNotEmpty()) borrowedDao.insertAll(snapshot.borrowedItems)
+        if (snapshot.transactions.isNotEmpty()) transactionDao.insertAll(snapshot.transactions)
+        if (snapshot.budgets.isNotEmpty()) budgetDao.insertAll(snapshot.budgets)
+        if (snapshot.customCategories.isNotEmpty()) customCategoryDao.insertAll(snapshot.customCategories)
+        if (snapshot.processedSms.isNotEmpty()) processedSmsDao.upsertAll(snapshot.processedSms)
     }
 }

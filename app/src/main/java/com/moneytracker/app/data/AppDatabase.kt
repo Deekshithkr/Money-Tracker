@@ -11,6 +11,7 @@ import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BorrowedItemEntity
 import com.moneytracker.app.model.BudgetEntity
 import com.moneytracker.app.model.CreditCardEntity
+import com.moneytracker.app.model.CustomCategoryEntity
 import com.moneytracker.app.model.ProcessedSmsEntity
 import com.moneytracker.app.model.RecurringItemEntity
 import com.moneytracker.app.model.TransactionEntity
@@ -24,9 +25,10 @@ import kotlinx.coroutines.CoroutineScope
         BorrowedItemEntity::class,
         BankAccountEntity::class,
         ProcessedSmsEntity::class,
-        BudgetEntity::class
+        BudgetEntity::class,
+        CustomCategoryEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -38,6 +40,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bankAccountDao(): BankAccountDao
     abstract fun processedSmsDao(): ProcessedSmsDao
     abstract fun budgetDao(): BudgetDao
+    abstract fun customCategoryDao(): CustomCategoryDao
 
     suspend fun clearAllData() {
         transactionDao().deleteAll()
@@ -47,6 +50,7 @@ abstract class AppDatabase : RoomDatabase() {
         bankAccountDao().deleteAll()
         processedSmsDao().deleteAll()
         budgetDao().deleteAll()
+        customCategoryDao().deleteAll()
     }
 
     companion object {
@@ -107,6 +111,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN customCategoryName TEXT")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN customCategoryEmoji TEXT")
+                db.execSQL("ALTER TABLE recurring_items ADD COLUMN customCategoryName TEXT")
+                db.execSQL("ALTER TABLE recurring_items ADD COLUMN customCategoryEmoji TEXT")
+                db.execSQL("ALTER TABLE borrowed_items ADD COLUMN splitMode TEXT NOT NULL DEFAULT 'FULL_PAID'")
+                db.execSQL("ALTER TABLE borrowed_items ADD COLUMN myShareAmount REAL NOT NULL DEFAULT 0.0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_categories (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        emoji TEXT NOT NULL,
+                        colorHex INTEGER NOT NULL,
+                        isExpenseCategory INTEGER NOT NULL,
+                        isForRecurring INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -114,7 +142,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "money_tracker_database"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

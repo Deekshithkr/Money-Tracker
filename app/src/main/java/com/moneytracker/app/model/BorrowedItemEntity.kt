@@ -20,7 +20,9 @@ data class BorrowedItemEntity(
     val notes: String = "",
     val lentMethod: String = "UPI",
     val lentBankAccountId: Long? = null,
-    val lentBankName: String? = null
+    val lentBankName: String? = null,
+    val splitMode: String = "FULL_PAID",
+    val myShareAmount: Double = 0.0
 ) {
     val remainingAmount: Double
         get() = (totalAmount - amountReceived).coerceAtLeast(0.0)

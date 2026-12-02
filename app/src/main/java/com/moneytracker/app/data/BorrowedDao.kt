@@ -14,6 +14,12 @@ interface BorrowedDao {
     @Query("SELECT * FROM borrowed_items ORDER BY isSettled ASC, dueDateMillis ASC")
     fun getAllBorrowedItems(): Flow<List<BorrowedItemEntity>>
 
+    @Query("SELECT * FROM borrowed_items ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<BorrowedItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<BorrowedItemEntity>)
+
     @Query("SELECT * FROM borrowed_items WHERE isSettled = 0 ORDER BY dueDateMillis ASC")
     fun getActiveBorrowedItems(): Flow<List<BorrowedItemEntity>>
 

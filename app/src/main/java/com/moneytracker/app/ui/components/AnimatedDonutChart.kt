@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moneytracker.app.data.CategorySpend
 import com.moneytracker.app.model.Category
+import com.moneytracker.app.ui.CategoryAnalyticsItem
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -37,16 +38,30 @@ fun AnimatedDonutChart(
     centerTitle: String = "Total Spend",
     centerAmount: Double = 0.0,
     selectedCategory: Category? = null,
-    currencySymbol: String = "₹"
+    currencySymbol: String = "₹",
+    analyticsSlices: List<CategoryAnalyticsItem>? = null,
+    selectedCategoryKey: String? = null
 ) {
-    val total = remember(slices) {
-        val sum = slices.sumOf { it.totalAmount }
+    val resolvedSlices: List<CategoryAnalyticsItem> = remember(slices, analyticsSlices) {
+        analyticsSlices ?: slices.map {
+            CategoryAnalyticsItem(
+                key = "ENUM:${it.category.name}",
+                displayName = it.category.displayName,
+                emoji = it.category.emoji,
+                colorHex = it.category.colorHex,
+                totalAmount = it.totalAmount,
+                builtInCategory = it.category
+            )
+        }
+    }
+    val total = remember(resolvedSlices) {
+        val sum = resolvedSlices.sumOf { it.totalAmount }
         if (sum <= 0.0) 1.0 else sum
     }
 
     val animationProgress = remember { Animatable(0f) }
 
-    LaunchedEffect(slices) {
+    LaunchedEffect(resolvedSlices) {
         animationProgress.snapTo(0f)
         animationProgress.animateTo(
             targetValue = 1f,
@@ -54,8 +69,9 @@ fun AnimatedDonutChart(
         )
     }
 
-    val highlighted = slices.find { it.category == selectedCategory }
-    val displayTitle = highlighted?.category?.displayName ?: centerTitle
+    val activeKey = selectedCategoryKey ?: selectedCategory?.let { "ENUM:${it.name}" }
+    val highlighted = resolvedSlices.find { it.key == activeKey }
+    val displayTitle = highlighted?.displayName ?: centerTitle
     val displayAmount = highlighted?.totalAmount ?: centerAmount
 
     Box(
@@ -80,13 +96,13 @@ fun AnimatedDonutChart(
             )
 
             var currentAngle = -90f
-            slices.forEach { slice ->
+            resolvedSlices.forEach { slice ->
                 val sweep = ((slice.totalAmount / total) * 360f * animationProgress.value).toFloat()
                 if (sweep > 0.5f) {
-                    val isDimmed = selectedCategory != null && slice.category != selectedCategory
-                    val isFocused = selectedCategory != null && slice.category == selectedCategory
+                    val isDimmed = activeKey != null && slice.key != activeKey
+                    val isFocused = activeKey != null && slice.key == activeKey
                     drawArc(
-                        color = Color(slice.category.colorHex).copy(alpha = if (isDimmed) 0.3f else 1f),
+                        color = Color(slice.colorHex).copy(alpha = if (isDimmed) 0.3f else 1f),
                         startAngle = currentAngle,
                         sweepAngle = sweep,
                         useCenter = false,

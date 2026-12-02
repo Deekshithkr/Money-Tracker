@@ -27,6 +27,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY dateMillis DESC")
     fun getAllTransactions(): Flow<List<TransactionEntity>>
 
+    @Query("SELECT * FROM transactions ORDER BY dateMillis DESC")
+    suspend fun getAllSnapshot(): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions ORDER BY dateMillis DESC LIMIT :limit")
     fun getRecentTransactions(limit: Int = 10): Flow<List<TransactionEntity>>
 

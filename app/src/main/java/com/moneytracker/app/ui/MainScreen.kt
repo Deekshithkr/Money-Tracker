@@ -93,6 +93,7 @@ fun MainScreen(
     val isScanningSms by viewModel.isScanningSms.collectAsState()
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var recurringInitialTab by remember { mutableIntStateOf(0) }
     var showAddSheet by remember { mutableStateOf(false) }
     var showAddBorrowedSheet by remember { mutableStateOf(false) }
     var defaultSheetType by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -126,11 +127,16 @@ fun MainScreen(
                     val isSelected = selectedTabIndex == screen.index
                     NavigationBarItem(
                         selected = isSelected,
-                        onClick = { selectedTabIndex = screen.index },
+                        onClick = {
+                            if (screen == Screen.Recurring && selectedTabIndex != screen.index) {
+                                recurringInitialTab = 0
+                            }
+                            selectedTabIndex = screen.index
+                        },
                         icon = {
                             val badgeCount = when (screen) {
                                 Screen.Messages -> dashboardState.pendingSmsCount
-                                Screen.Recurring -> dashboardState.overdueRecurringCount
+                                Screen.Recurring -> dashboardState.overdueRecurringCount + dashboardState.overdueLentCount
                                 Screen.Budgets -> dashboardState.budgetAlertCount
                                 else -> 0
                             }
@@ -213,7 +219,14 @@ fun MainScreen(
                         currencySymbol = currencySymbol,
                         onNavigateToCards = { selectedTabIndex = 2 },
                         onNavigateToBudgets = { selectedTabIndex = 3 },
-                        onNavigateToRecurring = { selectedTabIndex = 4 },
+                        onNavigateToRecurring = {
+                            recurringInitialTab = 0
+                            selectedTabIndex = 4
+                        },
+                        onNavigateToLent = {
+                            recurringInitialTab = 2
+                            selectedTabIndex = 4
+                        },
                         onNavigateToMessages = { selectedTabIndex = 5 },
                         onNavigateToHistory = { selectedTabIndex = 6 },
                         isBalanceRevealed = isBalanceRevealed,
@@ -233,16 +246,6 @@ fun MainScreen(
                         onAddBorrowed = {
                             showAddBorrowedSheet = true
                         },
-                        onReceiveRepayment = { item, amt, method, bank, note ->
-                            viewModel.recordBorrowedRepayment(
-                                item = item,
-                                amountReceived = amt,
-                                paymentMethod = method,
-                                bankAccountId = bank?.id,
-                                bankName = bank?.bankName,
-                                note = note
-                            )
-                        },
                         onOpenSettings = { selectedTabIndex = 7 },
                         onExportExcel = {
                             onBeforeExternalActivity()
@@ -259,9 +262,7 @@ fun MainScreen(
                             editingTransaction = tx
                             showAddSheet = true
                         },
-                        onDeleteTransaction = { tx -> viewModel.deleteTransaction(tx) },
-                        onEditBorrowedItem = { item -> viewModel.updateBorrowedItem(item) },
-                        onDeleteBorrowedItem = { item -> viewModel.deleteBorrowedItem(item) }
+                        onDeleteTransaction = { tx -> viewModel.deleteTransaction(tx) }
                     )
                     1 -> AnalyticsScreen(
                         state = dashboardState,
@@ -320,12 +321,22 @@ fun MainScreen(
                         currencySymbol = currencySymbol,
                         isBalanceRevealed = isBalanceRevealed,
                         onRequestRevealBalance = onRequestRevealBalance,
-                        onSaveBudget = { category, limit, threshold ->
+                        onSaveBudget = { category, customKey, limit, threshold ->
                             viewModel.addBudget(
                                 category = category,
                                 monthlyLimit = limit,
                                 alertThresholdPercent = threshold,
-                                appContext = context
+                                appContext = context,
+                                customCategoryKey = customKey
+                            )
+                        },
+                        onAddCustomCategory = { name, emoji, colorHex ->
+                            viewModel.addCustomCategory(
+                                name = name,
+                                emoji = emoji,
+                                colorHex = colorHex,
+                                isExpenseCategory = true,
+                                isForRecurring = false
                             )
                         },
                         onDeleteBudget = { budget -> viewModel.deleteBudget(budget) },
@@ -338,6 +349,8 @@ fun MainScreen(
                     4 -> RecurringScreen(
                         state = dashboardState,
                         currencySymbol = currencySymbol,
+                        initialTab = recurringInitialTab,
+                        isBalanceRevealed = isBalanceRevealed,
                         onRecordLoanPayment = { item, bank ->
                             viewModel.markRecurringPaid(
                                 item = item,
@@ -354,6 +367,30 @@ fun MainScreen(
                         },
                         onDeleteRecurringItem = { item ->
                             viewModel.deleteRecurringItem(item)
+                        },
+                        onAddLendMoney = {
+                            showAddBorrowedSheet = true
+                        },
+                        onReceiveRepayment = { item, amt, method, bank, note ->
+                            viewModel.recordBorrowedRepayment(
+                                item = item,
+                                amountReceived = amt,
+                                paymentMethod = method,
+                                bankAccountId = bank?.id,
+                                bankName = bank?.bankName,
+                                note = note
+                            )
+                        },
+                        onEditBorrowedItem = { item -> viewModel.updateBorrowedItem(item) },
+                        onDeleteBorrowedItem = { item -> viewModel.deleteBorrowedItem(item) },
+                        onAddCustomCategory = { name, emoji, colorHex, isExpense ->
+                            viewModel.addCustomCategory(
+                                name = name,
+                                emoji = emoji,
+                                colorHex = colorHex,
+                                isExpenseCategory = isExpense,
+                                isForRecurring = true
+                            )
                         }
                     )
                     5 -> MessagesScreen(
@@ -409,6 +446,7 @@ fun MainScreen(
         AddTransactionSheet(
             creditCards = dashboardState.creditCards,
             bankAccounts = dashboardState.bankAccounts,
+            customCategories = dashboardState.customCategories,
             currencySymbol = currencySymbol,
             defaultType = defaultSheetType,
             editingTransaction = editingTransaction,
@@ -419,12 +457,21 @@ fun MainScreen(
                 prefillSmsForAdd = null
                 showAddBorrowedSheet = true
             },
+            onAddCustomCategory = { name, emoji, colorHex, isExpense ->
+                viewModel.addCustomCategory(
+                    name = name,
+                    emoji = emoji,
+                    colorHex = colorHex,
+                    isExpenseCategory = isExpense,
+                    isForRecurring = false
+                )
+            },
             onDismiss = {
                 showAddSheet = false
                 editingTransaction = null
                 prefillSmsForAdd = null
             },
-            onSave = { title, amount, type, category, paymentMethod, cardId, bankId, bankName, note, dateMillis, smsHash, newAccountTypeChoice, newAccountName, newAccountLast4, newCardLimit ->
+            onSave = { title, amount, type, category, paymentMethod, cardId, bankId, bankName, note, dateMillis, smsHash, newAccountTypeChoice, newAccountName, newAccountLast4, newCardLimit, customCategoryName, customCategoryEmoji ->
                 val existing = editingTransaction
                 if (existing != null) {
                     viewModel.updateTransaction(
@@ -438,7 +485,9 @@ fun MainScreen(
                             bankAccountId = bankId,
                             bankName = bankName,
                             note = note,
-                            dateMillis = dateMillis
+                            dateMillis = dateMillis,
+                            customCategoryName = customCategoryName,
+                            customCategoryEmoji = customCategoryEmoji
                         ),
                         appContext = context
                     )
@@ -459,7 +508,9 @@ fun MainScreen(
                         newAccountName = newAccountName,
                         newAccountLast4 = newAccountLast4,
                         newCardLimit = newCardLimit,
-                        appContext = context
+                        appContext = context,
+                        customCategoryName = customCategoryName,
+                        customCategoryEmoji = customCategoryEmoji
                     )
                 }
             }
@@ -471,21 +522,16 @@ fun MainScreen(
             bankAccounts = dashboardState.bankAccounts,
             currencySymbol = currencySymbol,
             onDismiss = { showAddBorrowedSheet = false },
-            onSave = { name, amt, method, due, isSplit, splitCount, details, notes, lentMethod, lentBankId, lentBankName, lentDateMillis, recordOutgoing ->
-                viewModel.addBorrowedItem(
-                    personName = name,
-                    totalAmount = amt,
-                    receiveMethod = method,
-                    dueDateMillis = due,
-                    isSplit = isSplit,
-                    splitCount = splitCount,
-                    splitDetails = details,
-                    notes = notes,
+            onSave = { items, myShareAmount, lentMethod, lentBankId, lentBankName, lentDateMillis, recordOutgoing, splitNote ->
+                viewModel.addSplitLendRecords(
+                    items = items,
+                    myShareAmount = myShareAmount,
                     lentMethod = lentMethod,
                     lentBankAccountId = lentBankId,
                     lentBankName = lentBankName,
                     lentDateMillis = lentDateMillis,
-                    recordOutgoingTransaction = recordOutgoing
+                    recordOutgoingTransaction = recordOutgoing,
+                    splitNote = splitNote
                 )
             }
         )

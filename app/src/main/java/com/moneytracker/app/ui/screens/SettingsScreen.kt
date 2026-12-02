@@ -158,7 +158,13 @@ fun SettingsScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            viewModel.restoreFromDriveBackup(context, uri) { _, msg ->
+            viewModel.restoreFromDriveBackup(context, uri) { success, msg ->
+                if (success) {
+                    appLockEnabled = BiometricAuthHelper.isAppLockEnabled(context)
+                    lockOnBackgroundEnabled = BiometricAuthHelper.isLockOnBackgroundEnabled(context)
+                    maskBalancesEnabled = BiometricAuthHelper.isMaskBalancesEnabled(context)
+                    onMaskSettingChanged(maskBalancesEnabled)
+                }
                 statusFeedbackMessage = msg
             }
         }
@@ -858,7 +864,7 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Money Tracker v1.6.0 (Build 7)",
+                    text = "Money Tracker v1.7.0 (Build 8)",
                     color = Color(0xFF6B7280),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium

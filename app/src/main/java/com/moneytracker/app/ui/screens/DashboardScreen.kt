@@ -109,6 +109,7 @@ fun DashboardScreen(
     currencySymbol: String,
     onNavigateToCards: () -> Unit,
     onNavigateToRecurring: () -> Unit,
+    onNavigateToLent: () -> Unit = onNavigateToRecurring,
     onNavigateToMessages: () -> Unit = {},
     onNavigateToBudgets: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
@@ -117,7 +118,6 @@ fun DashboardScreen(
     onQuickAddExpense: () -> Unit,
     onQuickAddIncome: () -> Unit,
     onAddBorrowed: () -> Unit = {},
-    onReceiveRepayment: (BorrowedItemEntity, Double, PaymentMethod, BankAccountEntity?, String) -> Unit = { _, _, _, _, _ -> },
     onOpenSettings: () -> Unit = {},
     onExportExcel: () -> Unit = {},
     onSelectBankFilter: (Long?) -> Unit = {},
@@ -127,39 +127,16 @@ fun DashboardScreen(
     onSelectCustomRange: (Long, Long) -> Unit = { _, _ -> },
     onSelectAllTime: () -> Unit = {},
     onEditTransaction: (TransactionEntity) -> Unit = {},
-    onDeleteTransaction: (TransactionEntity) -> Unit = {},
-    onEditBorrowedItem: (BorrowedItemEntity) -> Unit = {},
-    onDeleteBorrowedItem: (BorrowedItemEntity) -> Unit = {}
+    onDeleteTransaction: (TransactionEntity) -> Unit = {}
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
-    val dueDateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     fun maskableAmount(amount: Double): String {
         return if (isBalanceRevealed) "$currencySymbol${formatter.format(amount.toLong())}" else "$currencySymbol••••••"
     }
 
-    var receivingItem by remember { mutableStateOf<BorrowedItemEntity?>(null) }
-    var receiveAmountInput by remember { mutableStateOf("") }
-    var receiveMethod by remember { mutableStateOf(PaymentMethod.UPI) }
-    var receiveBankId by remember { mutableStateOf<Long?>(null) }
-    var receiveNote by remember { mutableStateOf("") }
-
     // Transaction Delete Dialog State
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
-
-    // Lent / Borrowed Filter, Details, Edit & Delete Dialog States
-    var lentFilterTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Waiting, 2 = Received Back
-    var viewingLentDetails by remember { mutableStateOf<BorrowedItemEntity?>(null) }
-    var editingBorrowed by remember { mutableStateOf<BorrowedItemEntity?>(null) }
-    var deletingBorrowed by remember { mutableStateOf<BorrowedItemEntity?>(null) }
-
-    val filteredLentItems = remember(state.borrowedItems, lentFilterTab) {
-        when (lentFilterTab) {
-            1 -> state.borrowedItems.filter { !it.isSettled }
-            2 -> state.borrowedItems.filter { it.isSettled }
-            else -> state.borrowedItems
-        }
-    }
 
     val activeBank = remember(state.selectedBankId, state.bankAccounts) {
         state.bankAccounts.find { it.id == state.selectedBankId }
@@ -1024,421 +1001,67 @@ fun DashboardScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Lend Money", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Lend / Split", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // Section: Money Lent (Waiting to Receive Back)
+        // Compact Glance Link to Combined Loans, Bills & Lent Hub (no borrower names shown on Home)
         item {
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfaceElevated)
+                    .border(1.dp, BorderDark, RoundedCornerShape(18.dp))
+                    .clickable { onNavigateToLent() }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Money Lent (Waiting Back)",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (state.pendingLentCount > 0) {
-                            "${state.pendingLentCount} pending • Waiting: ${maskableAmount(state.totalBorrowedPending)}"
-                        } else {
-                            "Waiting to receive: ${maskableAmount(state.totalBorrowedPending)}"
-                        },
-                        color = if (state.overdueLentCount > 0) WarningAmber else PrimaryNeon,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                TextButton(onClick = onAddBorrowed) {
-                    Text("+ Lend Money", color = PrimaryNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (state.borrowedItems.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                // Summary Breakdown Card
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceElevated)
-                        .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
-                        .padding(14.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(PrimaryNeon.copy(alpha = 0.18f), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                            contentDescription = "Money Lent & Splits",
+                            tint = PrimaryNeon,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Waiting Back", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                                Text(
-                                    text = maskableAmount(state.totalBorrowedPending),
-                                    color = if (state.totalBorrowedPending > 0) WarningAmber else IncomeGreen,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Total Lent", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                                Text(
-                                    text = maskableAmount(state.totalLentAmount),
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Got Back", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                                Text(
-                                    text = maskableAmount(state.totalLentReceived),
-                                    color = IncomeGreen,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        if (state.overdueLentCount > 0) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "${state.overdueLentCount} repayment${if (state.overdueLentCount > 1) "s" else ""} overdue — tap a card for full details",
-                                color = ExpenseRed,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                val waitingCount = state.borrowedItems.count { !it.isSettled }
-                val settledCount = state.borrowedItems.count { it.isSettled }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(
-                        listOf(
-                            0 to "All (${state.borrowedItems.size})",
-                            1 to "Waiting ($waitingCount)",
-                            2 to "Received ($settledCount)"
-                        )
-                    ) { (tabIdx, label) ->
-                        FilterChip(
-                            selected = lentFilterTab == tabIdx,
-                            onClick = { lentFilterTab = tabIdx },
-                            label = { Text(label, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PrimaryNeon,
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
-        if (state.borrowedItems.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceElevated)
-                        .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
-                        .clickable { onAddBorrowed() }
-                        .padding(18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "No money lent tracked yet",
+                            text = "Money Lent & Splits",
                             color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Tap '+ Lend Money' to track money lent to friends and amounts you are waiting to get back.",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
+                            text = if (state.pendingLentCount > 0) {
+                                "${state.pendingLentCount} active • Waiting: ${maskableAmount(state.totalBorrowedPending)}"
+                            } else {
+                                "View lent, splits & settlements in Recurring"
+                            },
+                            color = if (state.overdueLentCount > 0) WarningAmber else Color(0xFF94A3B8),
+                            fontSize = 11.sp
                         )
                     }
                 }
-            }
-        } else if (filteredLentItems.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceElevated)
-                        .border(1.dp, BorderDark, RoundedCornerShape(16.dp))
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (lentFilterTab == 1) "All lent amounts have been received back!" else "No settled lent records yet.",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        } else {
-            items(filteredLentItems, key = { "lent_${it.id}" }) { item ->
-                val dayMillis = 24L * 60 * 60 * 1000
-                val todayStart = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                val dueDayStart = Calendar.getInstance().apply {
-                    timeInMillis = item.dueDateMillis
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-                val dayDiff = ((dueDayStart - todayStart) / dayMillis).toInt()
-                val statusText = when {
-                    item.isSettled -> "Received Back"
-                    dayDiff < 0 -> "Overdue ${abs(dayDiff)}d"
-                    dayDiff == 0 -> "Due Today"
-                    else -> "Waiting • ${dayDiff}d left"
-                }
-                val statusColor = when {
-                    item.isSettled -> IncomeGreen
-                    dayDiff < 0 -> ExpenseRed
-                    else -> WarningAmber
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceElevated)
-                        .border(
-                            1.dp,
-                            if (!item.isSettled && dayDiff < 0) ExpenseRed.copy(alpha = 0.55f) else BorderDark,
-                            RoundedCornerShape(16.dp)
-                        )
-                        .clickable { viewingLentDetails = item }
-                        .padding(14.dp)
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = item.personName,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (item.isSplit) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(PrimaryNeon.copy(alpha = 0.2f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "Split (${item.splitCount})",
-                                            color = PrimaryNeon,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(statusColor.copy(alpha = 0.18f))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = statusText,
-                                        color = statusColor,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { editingBorrowed = item },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Edit", tint = Color(0xFF94A3B8), modifier = Modifier.size(15.dp))
-                                }
-
-                                IconButton(
-                                    onClick = { deletingBorrowed = item },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFEF4444), modifier = Modifier.size(15.dp))
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        val lentSource = if (!item.lentBankName.isNullOrBlank()) "${item.lentMethod} (${item.lentBankName})" else item.lentMethod
-                        Text(
-                            text = "Lent on ${dueDateFormat.format(Date(item.dateMillis))} via $lentSource",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.sp
-                        )
-                        Text(
-                            text = "Expected back: ${dueDateFormat.format(Date(item.dueDateMillis))} • via ${item.receiveMethod}",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.sp
-                        )
-
-                        if (item.splitDetails.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Split: ${item.splitDetails}",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        if (item.notes.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Note: ${item.notes}",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 11.sp,
-                                maxLines = 2
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Waiting Back", color = Color(0xFF64748B), fontSize = 10.sp)
-                                Text(
-                                    text = maskableAmount(item.remainingAmount),
-                                    color = if (item.isSettled) IncomeGreen else WarningAmber,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Received", color = Color(0xFF64748B), fontSize = 10.sp)
-                                Text(
-                                    text = maskableAmount(item.amountReceived),
-                                    color = IncomeGreen,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Total Lent", color = Color(0xFF64748B), fontSize = 10.sp)
-                                Text(
-                                    text = maskableAmount(item.totalAmount),
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        LinearProgressIndicator(
-                            progress = { item.progressPercent },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape),
-                            color = IncomeGreen,
-                            trackColor = Color(0xFF334155)
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val historyCount = state.lentTransactionsMap[item.id]?.size ?: 0
-                            TextButton(
-                                onClick = { viewingLentDetails = item },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = if (historyCount > 0) "View Details ($historyCount) →" else "View Details →",
-                                    color = PrimaryNeon,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-
-                            if (!item.isSettled) {
-                                Button(
-                                    onClick = {
-                                        receivingItem = item
-                                        receiveMethod = when (item.receiveMethod) {
-                                            "Cash" -> PaymentMethod.CASH
-                                            "Bank Transfer", "Net Banking" -> PaymentMethod.NET_BANKING
-                                            else -> PaymentMethod.UPI
-                                        }
-                                        receiveBankId = item.lentBankAccountId ?: state.bankAccounts.firstOrNull()?.id
-                                        receiveNote = ""
-                                        receiveAmountInput = if (item.isSplit && item.splitCount > 0 && item.amountReceived == 0.0) {
-                                            "%.2f".format(Locale.US, item.totalAmount / item.splitCount)
-                                        } else {
-                                            item.remainingAmount.toBigDecimal().stripTrailingZeros().toPlainString()
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = IncomeGreen),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Receive Payment", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = "Open →",
+                    color = PrimaryNeon,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
@@ -1618,105 +1241,6 @@ fun DashboardScreen(
         }
     }
 
-    // Receive Payment Dialog
-    receivingItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { receivingItem = null },
-            containerColor = Color(0xFF1E293B),
-            title = { Text("Record Repayment", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        text = "Enter amount received back from ${item.personName}:",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 13.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Waiting to receive: $currencySymbol${formatter.format(item.remainingAmount.toLong())} (of $currencySymbol${formatter.format(item.totalAmount.toLong())})",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = receiveAmountInput,
-                        onValueChange = { receiveAmountInput = it },
-                        label = { Text("Amount Received ($currencySymbol)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Received Via:", color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf(PaymentMethod.UPI, PaymentMethod.CASH, PaymentMethod.NET_BANKING)) { method ->
-                            FilterChip(
-                                selected = receiveMethod == method,
-                                onClick = { receiveMethod = method },
-                                label = { Text("${method.icon} ${method.displayName}", fontSize = 11.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PrimaryNeon,
-                                    selectedLabelColor = Color.White
-                                )
-                            )
-                        }
-                    }
-                    if (receiveMethod != PaymentMethod.CASH && state.bankAccounts.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text("Deposit to Bank Account:", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(state.bankAccounts) { bank ->
-                                FilterChip(
-                                    selected = receiveBankId == bank.id,
-                                    onClick = { receiveBankId = if (receiveBankId == bank.id) null else bank.id },
-                                    label = { Text(bank.bankName, fontSize = 11.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = IncomeGreen,
-                                        selectedLabelColor = Color.White
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = receiveNote,
-                        onValueChange = { receiveNote = it },
-                        label = { Text("Note (optional)") },
-                        placeholder = { Text("e.g. Part 1 via GPay") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val parsed = receiveAmountInput.replace(",", "").trim().toDoubleOrNull() ?: 0.0
-                        if (parsed > 0) {
-                            val chosenBank = if (receiveMethod != PaymentMethod.CASH) {
-                                state.bankAccounts.find { it.id == receiveBankId }
-                            } else null
-                            onReceiveRepayment(item, parsed, receiveMethod, chosenBank, receiveNote.trim())
-                        }
-                        receivingItem = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = IncomeGreen)
-                ) {
-                    Text("Confirm Received")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { receivingItem = null }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
     // Delete Transaction Dialog
     deletingTx?.let { tx ->
         AlertDialog(
@@ -1742,77 +1266,6 @@ fun DashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deletingTx = null }) {
-                    Text("Cancel", color = Color(0xFF94A3B8))
-                }
-            }
-        )
-    }
-
-    // Lent Item Full Details Dialog
-    viewingLentDetails?.let { item ->
-        val linkedTxs = state.lentTransactionsMap[item.id].orEmpty()
-        LentItemDetailsDialog(
-            item = item,
-            linkedTransactions = linkedTxs,
-            currencySymbol = currencySymbol,
-            isBalanceRevealed = isBalanceRevealed,
-            onDismiss = { viewingLentDetails = null },
-            onReceivePayment = {
-                viewingLentDetails = null
-                receivingItem = item
-                receiveMethod = when (item.receiveMethod) {
-                    "Cash" -> PaymentMethod.CASH
-                    "Bank Transfer", "Net Banking" -> PaymentMethod.NET_BANKING
-                    else -> PaymentMethod.UPI
-                }
-                receiveBankId = item.lentBankAccountId ?: state.bankAccounts.firstOrNull()?.id
-                receiveNote = ""
-                receiveAmountInput = item.remainingAmount.toBigDecimal().stripTrailingZeros().toPlainString()
-            },
-            onEdit = {
-                viewingLentDetails = null
-                editingBorrowed = item
-            }
-        )
-    }
-
-    // Edit Borrowed Item Dialog
-    editingBorrowed?.let { item ->
-        EditBorrowedDialog(
-            item = item,
-            onDismiss = { editingBorrowed = null },
-            onSave = { updated ->
-                onEditBorrowedItem(updated)
-                editingBorrowed = null
-            }
-        )
-    }
-
-    // Delete Borrowed Item Dialog
-    deletingBorrowed?.let { item ->
-        AlertDialog(
-            onDismissRequest = { deletingBorrowed = null },
-            containerColor = Color(0xFF1E293B),
-            title = { Text("Delete Lent Record?", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Are you sure you want to delete the money lent record for ${item.personName}?",
-                    color = Color(0xFFCBD5E1)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteBorrowedItem(item)
-                        deletingBorrowed = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed)
-                ) {
-                    Text("Delete", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingBorrowed = null }) {
                     Text("Cancel", color = Color(0xFF94A3B8))
                 }
             }
@@ -1864,7 +1317,7 @@ fun TransactionItemRow(
                     .background(Color(tx.category.colorHex).copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(tx.category.emoji, fontSize = 20.sp)
+                Text(tx.displayCategoryEmoji, fontSize = 20.sp)
             }
 
             Column {
@@ -1880,9 +1333,10 @@ fun TransactionItemRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "${tx.paymentMethod.icon} ${tx.paymentMethod.displayName}",
+                        text = "${tx.displayCategoryName} • ${tx.paymentMethod.icon} ${tx.paymentMethod.displayName}",
                         color = Color(0xFF94A3B8),
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                     Text("•", color = Color(0xFF475569), fontSize = 10.sp)
                     Text(
