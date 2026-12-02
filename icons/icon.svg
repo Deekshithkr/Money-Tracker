@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512">
+  <rect width="108" height="108" rx="22" fill="#0A0F24"/>
+  <circle cx="54" cy="54" r="50" fill="#16204D"/>
+  <circle cx="54" cy="54" r="40" fill="#1E2D6B"/>
+  <!-- Back Accent Card -->
+  <path d="M30,36C30,32.7 32.7,30 36,30H72C75.3,30 78,32.7 78,36V44H30V36Z" fill="#6366F1"/>
+  <!-- Main Wallet Body -->
+  <path d="M28,42C28,38.7 30.7,36 34,36H74C77.3,36 80,38.7 80,42V72C80,75.3 77.3,78 74,78H34C30.7,78 28,75.3 28,72V42Z" fill="#10B981"/>
+  <!-- Inner Slate Face -->
+  <path d="M31,44C31,41.8 32.8,40 35,40H73C75.2,40 77,41.8 77,44V70C77,72.2 75.2,74 73,74H35C32.8,74 31,72.2 31,70V44Z" fill="#064E3B"/>
+  <!-- Analytics Bars -->
+  <rect x="37" y="61" width="5" height="8" rx="1" fill="#34D399"/>
+  <rect x="45" y="55" width="5" height="14" rx="1" fill="#38BDF8"/>
+  <rect x="53" y="49" width="5" height="20" rx="1" fill="#A5B4FC"/>
+  <!-- Trend Line -->
+  <path d="M36,56L46,48L54,44L61,39L62.8,41.4L54.8,47.1L47.3,50.8L38,58.5Z" fill="#FBBF24"/>
+  <!-- Gold Clasp -->
+  <path d="M62,51H79C80.1,51 81,51.9 81,53V63C81,64.1 80.1,65 79,65H62C59.8,65 58,63.2 58,61V55C58,52.8 59.8,51 62,51Z" fill="#FBBF24"/>
+  <circle cx="65" cy="58" r="2" fill="#064E3B"/>
+  <!-- Sparkle -->
+  <path d="M73,26L74.4,29.6L78,31L74.4,32.4L73,36L71.6,32.4L68,31L71.6,29.6Z" fill="#FDE047"/>
+</svg>
