@@ -1369,11 +1369,15 @@ function renderSettings() {
       </div>
 
       <div class="card">
-        <h2 class="section-title" style="margin-bottom:10px;">📱 Install App (All Browsers)</h2>
+        <h2 class="section-title" style="margin-bottom:10px;">🔄 App Updates &amp; Install</h2>
         <p style="font-size:12.5px;color:var(--text-secondary);margin-top:0;">
-          Install MoneyTracker as a standalone app on Android, iPhone/iPad (Safari), Windows, macOS, or Linux.
+          Updates preserve all existing IndexedDB transactions, banks, cards, budgets &amp; loans automatically. Install as a standalone app across Android, iPhone/iPad, or Desktop.
         </p>
-        <button type="button" class="btn btn-outline btn-sm" data-action="install-pwa">${isStandalonePwa() ? '✓ Running as Installed App' : '📲 Install / Add to Home Screen'}</button>
+        <div class="row-gap">
+          <button type="button" class="btn btn-primary btn-sm" data-action="check-pwa-update">Check for Updates</button>
+          ${ui.swWaiting ? `<button type="button" class="btn btn-primary btn-sm" data-action="apply-sw-update">Apply Ready Update</button>` : ''}
+          <button type="button" class="btn btn-outline btn-sm" data-action="install-pwa">${isStandalonePwa() ? '✓ Running as Installed App' : '📲 Install / Add to Home Screen'}</button>
+        </div>
       </div>
 
       <div class="card" style="border-color:rgba(239,68,68,0.35);">
@@ -2564,6 +2568,30 @@ document.addEventListener('click', async (e) => {
     case 'dismiss-install':
       ui.installDismissed = true;
       renderApp();
+      break;
+
+    case 'check-pwa-update':
+      if ('serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg) {
+            await reg.update();
+            if (reg.waiting) {
+              ui.swWaiting = reg.waiting;
+              renderApp();
+              showToast('New version ready — tap Apply Update!');
+            } else {
+              showToast('MoneyTracker PWA is up to date');
+            }
+          } else {
+            showToast('Service Worker active on HTTPS/localhost deployments');
+          }
+        } catch {
+          showToast('Could not check for updates right now', 'warn');
+        }
+      } else {
+        showToast('Offline updates not supported in this browser', 'warn');
+      }
       break;
 
     case 'apply-sw-update':

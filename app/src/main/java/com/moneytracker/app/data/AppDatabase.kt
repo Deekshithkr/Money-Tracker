@@ -57,6 +57,51 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS borrowed_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        personName TEXT NOT NULL,
+                        totalAmount REAL NOT NULL,
+                        amountReceived REAL NOT NULL,
+                        receiveMethod TEXT NOT NULL,
+                        dueDateMillis INTEGER NOT NULL,
+                        isSplit INTEGER NOT NULL,
+                        splitCount INTEGER NOT NULL,
+                        splitDetails TEXT NOT NULL,
+                        isSettled INTEGER NOT NULL,
+                        dateMillis INTEGER NOT NULL,
+                        notes TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN bankAccountId INTEGER")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN bankName TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS bank_accounts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bankName TEXT NOT NULL,
+                        accountHolder TEXT NOT NULL,
+                        accountNumberLast4 TEXT NOT NULL,
+                        accountType TEXT NOT NULL,
+                        initialBalance REAL NOT NULL,
+                        colorHex TEXT NOT NULL,
+                        isPrimary INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN borrowedItemId INTEGER")
@@ -142,8 +187,15 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "money_tracker_database"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
+                    .fallbackToDestructiveMigrationOnDowngrade()
                     .build()
                 INSTANCE = instance
                 instance

@@ -109,4 +109,42 @@ class SmsTransactionParserTest {
         assertEquals(2L, SmsTransactionParser.findMatchingCard(null, "4892", cards)?.id)
         assertNull(SmsTransactionParser.findMatchingCard("ICICI Sapphiro", "1111", cards))
     }
+
+    @Test
+    fun `parses transaction emails cleanly and ignores OTP or promo emails`() {
+        val parsedDebit = SmsTransactionParser.parseEmailMessage(
+            uniqueId = "msg-101",
+            sender = "HDFC Bank Alerts <alerts@hdfcbank.net>",
+            subject = "Transaction alert: Rs. 1,899.00 debited from A/c XX4892",
+            bodyText = "Dear Customer, Rs. 1,899.00 debited via UPI to Swiggy. If you did not make this transaction click here to report.",
+            dateMillis = 1733570000000L
+        )
+        assertNotNull(parsedDebit)
+        assertTrue(parsedDebit!!.isEmail)
+        assertEquals("MAIL", parsedDebit.sourceLabel)
+        assertEquals(1899.0, parsedDebit.parsedAmount, 0.01)
+        assertEquals(TransactionType.EXPENSE, parsedDebit.detectedType)
+        assertEquals("HDFC Bank", parsedDebit.detectedBankName)
+        assertEquals("4892", parsedDebit.detectedCardLast4)
+
+        val parsedCredit = SmsTransactionParser.parseEmailMessage(
+            uniqueId = "msg-102",
+            sender = "SBI Alerts <alerts@sbi.co.in>",
+            subject = "Credit Alert: INR 95,000.00 credited to your SBI A/c XX3391",
+            bodyText = "Your Monthly Salary has been credited.",
+            dateMillis = 1733570000000L
+        )
+        assertNotNull(parsedCredit)
+        assertEquals(TransactionType.INCOME, parsedCredit!!.detectedType)
+        assertEquals(95000.0, parsedCredit.parsedAmount, 0.01)
+
+        val otpMail = SmsTransactionParser.parseEmailMessage(
+            uniqueId = "msg-103",
+            sender = "HDFC Bank <alerts@hdfcbank.net>",
+            subject = "One Time Password (OTP) for Rs. 5,000 txn",
+            bodyText = "Your OTP is 839201. Do not share.",
+            dateMillis = 1733570000000L
+        )
+        assertNull(otpMail)
+    }
 }

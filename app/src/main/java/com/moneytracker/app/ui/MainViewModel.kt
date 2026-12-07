@@ -1,6 +1,7 @@
 package com.moneytracker.app.ui
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +9,11 @@ import androidx.lifecycle.viewModelScope
 import com.moneytracker.app.data.CategorySpend
 import com.moneytracker.app.data.MoneyTrackerRepository
 import com.moneytracker.app.data.PaymentMethodSpend
+import com.moneytracker.app.email.GmailApiHelper
+import com.moneytracker.app.email.ImapMailClient
+import com.moneytracker.app.email.MailAccountConfig
+import com.moneytracker.app.email.MailConnectionPrefs
+import com.moneytracker.app.email.MailScanResult
 import com.moneytracker.app.model.BankAccountEntity
 import com.moneytracker.app.model.BankAccountType
 import com.moneytracker.app.model.BorrowedItemEntity
@@ -29,6 +35,9 @@ import com.moneytracker.app.sync.GoogleAuthDriveHelper
 import com.moneytracker.app.sync.UserDataSnapshot
 import com.moneytracker.app.sync.UserProfile
 import com.moneytracker.app.ui.components.MonthTrendData
+import com.moneytracker.app.update.AppReleaseInfo
+import com.moneytracker.app.update.AppUpdateHelper
+import com.moneytracker.app.update.UpdateCheckResult
 import com.moneytracker.app.util.DateFilterType
 import com.moneytracker.app.util.DateRangeFilter
 import com.moneytracker.app.util.DateRangeHelper
@@ -36,6 +45,7 @@ import com.moneytracker.app.util.ExcelExportHelper
 import com.moneytracker.app.util.RecurringPaymentState
 import com.moneytracker.app.util.RecurringScheduleHelper
 import com.moneytracker.app.util.SmsTransactionParser
+import java.io.File
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,9 +129,27 @@ private data class ExtraData(
     val smsList: List<ProcessedSmsEntity>
 )
 
-private data class MetaData(
+data class MetaData(
     val budgets: List<BudgetEntity>,
     val customCategories: List<CustomCategoryEntity>
+)
+
+data class AppUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableRelease: AppReleaseInfo? = null,
+    val isUpToDate: Boolean = false,
+    val errorMessage: String? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Int = 0,
+    val downloadedApkFile: File? = null,
+    val preUpdateBackupPath: String? = null
+)
+
+data class MailUiState(
+    val config: MailAccountConfig = MailAccountConfig(),
+    val isScanning: Boolean = false,
+    val statusMessage: String? = null,
+    val recoverableIntent: Intent? = null
 )
 
 class MainViewModel(
@@ -143,6 +171,12 @@ class MainViewModel(
 
     private val _isScanningSms = MutableStateFlow(false)
     val isScanningSms: StateFlow<Boolean> = _isScanningSms.asStateFlow()
+
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
+
+    private val _mailState = MutableStateFlow(MailUiState())
+    val mailState: StateFlow<MailUiState> = _mailState.asStateFlow()
 
     val allTransactions: StateFlow<List<TransactionEntity>> = repository.allTransactions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -830,6 +864,266 @@ class MainViewModel(
         viewModelScope.launch(safeHandler) {
             repository.dismissSms(sms)
         }
+    }
+
+    fun initMailState(context: Context) {
+        val loaded = MailConnectionPrefs.load(context)
+        if (_mailState.value.config != loaded) {
+            _mailState.value = _mailState.value.copy(config = loaded)
+        }
+    }
+
+    fun clearMailStatus() {
+        _mailState.value = _mailState.value.copy(statusMessage = null, recoverableIntent = null)
+    }
+
+    fun connectAndScanImapMail(
+        context: Context,
+        providerLabel: String,
+        host: String,
+        port: Int,
+        email: String,
+        appPassword: String
+    ) {
+        viewModelScope.launch(safeHandler) {
+            val saved = MailConnectionPrefs.saveImapConfig(
+                context = context,
+                providerLabel = providerLabel,
+                host = host,
+                port = port,
+                email = email,
+                appPassword = appPassword
+            )
+            _mailState.value = _mailState.value.copy(
+                config = saved,
+                isScanning = true,
+                statusMessage = null,
+                recoverableIntent = null
+            )
+            val result = withContext(Dispatchers.IO) { ImapMailClient.scanInbox(saved) }
+            handleMailScanResult(context, result)
+        }
+    }
+
+    fun scanConnectedMail(context: Context) {
+        viewModelScope.launch(safeHandler) {
+            val cfg = MailConnectionPrefs.load(context)
+            if (!cfg.isConfigured) {
+                _mailState.value = _mailState.value.copy(
+                    config = cfg,
+                    statusMessage = "Connect your email account first using Gmail or IMAP App Password."
+                )
+                return@launch
+            }
+            _mailState.value = _mailState.value.copy(
+                config = cfg,
+                isScanning = true,
+                statusMessage = null,
+                recoverableIntent = null
+            )
+            val result = withContext(Dispatchers.IO) {
+                if (cfg.isGmailOAuth) {
+                    GmailApiHelper.scanGmailInbox(context)
+                } else {
+                    ImapMailClient.scanInbox(cfg)
+                }
+            }
+            handleMailScanResult(context, result)
+        }
+    }
+
+    fun connectAndScanGmailOAuth(context: Context, email: String) {
+        viewModelScope.launch(safeHandler) {
+            val saved = MailConnectionPrefs.saveGmailOAuthConfig(context, email)
+            _mailState.value = _mailState.value.copy(
+                config = saved,
+                isScanning = true,
+                statusMessage = null,
+                recoverableIntent = null
+            )
+            val result = withContext(Dispatchers.IO) { GmailApiHelper.scanGmailInbox(context) }
+            handleMailScanResult(context, result)
+        }
+    }
+
+    private suspend fun handleMailScanResult(context: Context, result: MailScanResult) {
+        when (result) {
+            is MailScanResult.Success -> {
+                if (result.parsedItems.isNotEmpty()) {
+                    repository.saveScannedSms(result.parsedItems)
+                }
+                val now = System.currentTimeMillis()
+                MailConnectionPrefs.updateLastSync(context, now)
+                val updatedConfig = MailConnectionPrefs.load(context)
+                _mailState.value = _mailState.value.copy(
+                    config = updatedConfig,
+                    isScanning = false,
+                    statusMessage = "Checked ${result.inspectedCount} recent emails • ${result.parsedItems.size} transaction alert${if (result.parsedItems.size == 1) "" else "s"} matched.",
+                    recoverableIntent = null
+                )
+            }
+            is MailScanResult.Error -> {
+                _mailState.value = _mailState.value.copy(
+                    isScanning = false,
+                    statusMessage = result.message,
+                    recoverableIntent = result.recoverableIntent
+                )
+            }
+        }
+    }
+
+    fun disconnectMail(context: Context) {
+        MailConnectionPrefs.clear(context)
+        _mailState.value = MailUiState()
+    }
+
+    fun parseAndSaveSharedEmailText(
+        senderOrSubject: String,
+        bodyText: String,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch(safeHandler) {
+            val cleanText = bodyText.trim()
+            if (cleanText.isBlank()) {
+                onDone(false)
+                return@launch
+            }
+            val bucketTime = System.currentTimeMillis()
+            val parsed = SmsTransactionParser.parseEmailMessage(
+                uniqueId = "shared:${cleanText.hashCode()}:${bucketTime / 60000L}",
+                sender = senderOrSubject.ifBlank { "Shared Email" },
+                subject = senderOrSubject,
+                bodyText = cleanText,
+                dateMillis = bucketTime
+            ) ?: SmsTransactionParser.parseSmsBody(
+                sender = senderOrSubject.ifBlank { "SHARED-MAIL" },
+                body = cleanText,
+                dateMillis = bucketTime
+            )
+            if (parsed != null) {
+                repository.saveScannedSms(listOf(parsed))
+                onDone(true)
+            } else {
+                onDone(false)
+            }
+        }
+    }
+
+    fun checkForUpdates(context: Context, silent: Boolean = false) {
+        viewModelScope.launch(safeHandler) {
+            val appCtx = context.applicationContext
+            if (silent && !AppUpdateHelper.shouldAutoCheck(appCtx)) return@launch
+            _updateState.value = _updateState.value.copy(
+                isChecking = true,
+                errorMessage = if (silent) _updateState.value.errorMessage else null
+            )
+            val currentVer = AppUpdateHelper.getCurrentVersionName(appCtx)
+            val result = withContext(Dispatchers.IO) {
+                AppUpdateHelper.markCheckedNow(appCtx)
+                AppUpdateHelper.checkForUpdate(currentVer)
+            }
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        availableRelease = result.release,
+                        isUpToDate = false,
+                        errorMessage = null
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        availableRelease = null,
+                        isUpToDate = true,
+                        errorMessage = null
+                    )
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        isUpToDate = false,
+                        errorMessage = if (silent) null else result.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndPrepareUpdate(
+        context: Context,
+        release: AppReleaseInfo,
+        onNeedInstallPermission: () -> Unit,
+        onReadyToInstall: (File) -> Unit
+    ) {
+        if (_updateState.value.isDownloading) return
+        viewModelScope.launch(safeHandler) {
+            val appCtx = context.applicationContext
+            val currentVer = AppUpdateHelper.getCurrentVersionName(appCtx)
+            _updateState.value = _updateState.value.copy(
+                isDownloading = true,
+                downloadProgress = 0,
+                errorMessage = null
+            )
+
+            // Guarantee existing data is protected via a pre-update safety JSON snapshot
+            val backupPath = withContext(Dispatchers.IO) {
+                val snapshot = buildFullSnapshotWithPrefs(appCtx)
+                val json = GoogleAuthDriveHelper.buildBackupJsonString(
+                    transactions = snapshot.transactions,
+                    bankAccounts = snapshot.bankAccounts,
+                    creditCards = snapshot.creditCards,
+                    recurringItems = snapshot.recurringItems,
+                    borrowedItems = snapshot.borrowedItems,
+                    budgets = snapshot.budgets,
+                    customCategories = snapshot.customCategories,
+                    processedSms = snapshot.processedSms,
+                    appPreferences = snapshot.appPreferences
+                )
+                AppUpdateHelper.createSafetyPreUpdateBackup(appCtx, json, currentVer)
+            }
+
+            val apkFile = withContext(Dispatchers.IO) {
+                AppUpdateHelper.downloadApk(
+                    context = appCtx,
+                    apkUrl = release.apkUrl,
+                    versionTag = release.tagName,
+                    expectedSize = release.apkSizeBytes,
+                    onProgress = { pct ->
+                        _updateState.value = _updateState.value.copy(downloadProgress = pct)
+                    }
+                )
+            }
+
+            if (apkFile == null) {
+                _updateState.value = _updateState.value.copy(
+                    isDownloading = false,
+                    downloadProgress = 0,
+                    preUpdateBackupPath = backupPath,
+                    errorMessage = "Failed to download update APK. Check internet connectivity or retry."
+                )
+                return@launch
+            }
+
+            _updateState.value = _updateState.value.copy(
+                isDownloading = false,
+                downloadProgress = 100,
+                downloadedApkFile = apkFile,
+                preUpdateBackupPath = backupPath
+            )
+
+            if (AppUpdateHelper.canInstallPackages(appCtx)) {
+                onReadyToInstall(apkFile)
+            } else {
+                onNeedInstallPermission()
+            }
+        }
+    }
+
+    fun installDownloadedUpdateIfReady(context: Context): Boolean {
+        val file = _updateState.value.downloadedApkFile ?: return false
+        if (!file.exists() || !AppUpdateHelper.canInstallPackages(context)) return false
+        return AppUpdateHelper.installApk(context, file)
     }
 
     private suspend fun buildFullSnapshotWithPrefs(context: Context): UserDataSnapshot {

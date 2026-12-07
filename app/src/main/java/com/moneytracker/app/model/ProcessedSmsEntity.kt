@@ -19,4 +19,13 @@ data class ProcessedSmsEntity(
     val isAdded: Boolean = false,
     val isDismissed: Boolean = false,
     val linkedTransactionId: Long? = null
-)
+) {
+    val isEmail: Boolean
+        get() = smsHash.startsWith("EMAIL:")
+
+    val sourceLabel: String
+        get() = if (isEmail) "MAIL" else "SMS"
+
+    val displaySender: String
+        get() = sender.removePrefix("EMAIL • ").trim()
+}

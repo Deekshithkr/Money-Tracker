@@ -37,23 +37,23 @@ A modern, high-performance personal finance Android application built using **Je
 - **Loan EMI Tracker**: Home Loan, Car Loan, and Personal Loan tenure progress bars with principal paid vs remaining balance.
 - **Months Left & Overdue Alerts**: Tracks months remaining (including current month) with 1-tap **Mark Paid / Received** and automatic red **OVERDUE** status transitions if a month passes unpaid.
 
-### 6. 📩 Smart Messages (SMS Reader & New Bank Confirmation)
-- Scans bank debit/credit SMS alerts on-device (`READ_SMS`), extracting Amount, Debit/Credit type, Card/Account last 4 digits, and Bank/Issuer name (supporting Indian DLT headers and generic bank names).
-- **New Bank / Card Confirmation**: If a message detects a bank/issuer not yet saved in your Accounts, confirms inline whether it is a **Bank Account** or **Credit Card** and auto-creates + links it on save.
+### 6. 📩 Smart Messages & Mail (SMS + Email Reader & New Bank Confirmation)
+- Scans both bank debit/credit **SMS** alerts (`READ_SMS`) and connected **Email** transaction alerts (**Gmail / Outlook / Yahoo / iCloud / Custom IMAP** + **Gmail API** + **Share from Mail**), extracting Amount, Debit/Credit type, Card/Account last 4 digits, and Bank/Issuer name.
+- **New Bank / Card Confirmation**: If a message or email detects a bank/issuer not yet saved in your Accounts, confirms inline whether it is a **Bank Account** or **Credit Card** and auto-creates + links it on save.
 
 ### 7. 🎯 Monthly Budgets & Threshold Notifications
-- Set an **Overall Monthly Budget** as well as per-**Category** spending limits with configurable alert thresholds (default **80%**).
+- Set an **Overall Monthly Budget** as well as per-**Category** spending limits (including Custom Categories) with configurable alert thresholds (default **80%**).
 - Automatically triggers local Android notifications when any budget reaches its **Almost Complete** threshold or **Exceeded** limit.
 
 ### 8. 🔐 Masked Balances, Thumb Security & Google Drive Backup
 - **Privacy Balance Masking**: Masks account, net disposable, card, and budget balances (`₹••••••`) by default until verified with **Thumbprint / Biometrics** or a **4-Digit Privacy PIN**.
 - **App Lock**: Protects opening and background resume using device biometrics/lock + 4-digit backup PIN.
-- **Offline-First & Backup**: Local Room SQLite storage with direct **Google Drive JSON Backup & Restore** and Excel CSV export.
+- **Offline-First & Backup**: Local Room SQLite storage with full-app **Google Drive JSON Backup & Restore** and Excel CSV export.
 
-### 9. 📅 Date Range Filtering & Minimalist 2–3 Color UI
+### 9. 📅 Date Range Filtering, Per-Category Analytics & In-App Updates
+- **Category Distribution Transactions**: View and edit every transaction directly inside each category breakdown row in **Visual Analytics**.
 - Browse previous months or pick custom **From – To** date ranges across Overview, Visual Analytics, Accounts, Budgets, and History.
-- Bidirectional linked updates across balances, card utilization, budgets, loans, and repayments.
-- Clean Obsidian Slate & Emerald (`#10B981`) fintech design.
+- **Data-Safe In-App Updates**: Check GitHub releases directly in **Settings → App Updates**, create an automatic pre-update safety JSON backup, download the signed APK, and upgrade in-place without erasing any existing data.
 
 ---
 

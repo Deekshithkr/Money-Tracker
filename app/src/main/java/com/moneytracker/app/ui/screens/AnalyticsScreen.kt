@@ -25,8 +25,11 @@ import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -40,10 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moneytracker.app.model.Category
 import com.moneytracker.app.model.PaymentMethod
+import com.moneytracker.app.model.TransactionEntity
+import com.moneytracker.app.model.TransactionType
 import com.moneytracker.app.ui.DashboardUiState
 import com.moneytracker.app.ui.components.AnimatedDonutChart
 import com.moneytracker.app.ui.components.DateFilterBar
@@ -55,6 +61,8 @@ import com.moneytracker.app.ui.theme.PrimaryNeon
 import com.moneytracker.app.ui.theme.SurfaceDark
 import com.moneytracker.app.ui.theme.SurfaceElevated
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -62,15 +70,38 @@ import kotlin.math.abs
 fun AnalyticsScreen(
     state: DashboardUiState,
     currencySymbol: String,
+    isBalanceRevealed: Boolean = true,
     onPreviousMonth: () -> Unit = {},
     onNextMonth: () -> Unit = {},
     onSelectMonthOffset: (Int) -> Unit = {},
     onSelectCustomRange: (Long, Long) -> Unit = { _, _ -> },
     onSelectAllTime: () -> Unit = {},
-    onSelectBankFilter: (Long?) -> Unit = {}
+    onSelectBankFilter: (Long?) -> Unit = {},
+    onEditTransaction: (TransactionEntity) -> Unit = {}
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
+    val txDateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
+
+    fun maskableAmount(amount: Double): String {
+        return if (isBalanceRevealed) "$currencySymbol${formatter.format(amount.toLong())}" else "$currencySymbol••••••"
+    }
+
+    val transactionsByCategoryKey = remember(state.periodTransactions) {
+        state.periodTransactions
+            .filter { it.type == TransactionType.EXPENSE }
+            .sortedByDescending { it.dateMillis }
+            .groupBy { tx ->
+                val customName = tx.customCategoryName?.takeIf { it.isNotBlank() }
+                if (customName != null) "CUSTOM:${customName.lowercase()}" else "ENUM:${tx.category.name}"
+            }
+    }
+
+    var expandedCategoryKeys by remember(state.categoryAnalytics) {
+        mutableStateOf(state.categoryAnalytics.map { it.key }.toSet())
+    }
+    val allExpanded = state.categoryAnalytics.isNotEmpty() &&
+        expandedCategoryKeys.size >= state.categoryAnalytics.size
 
     val totalExpense = state.monthlyExpense
     val totalIncome = state.monthlyIncome
@@ -179,7 +210,7 @@ fun AnalyticsScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "$currencySymbol${formatter.format(totalIncome.toLong())}",
+                            text = maskableAmount(totalIncome),
                             color = IncomeGreen,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -202,7 +233,7 @@ fun AnalyticsScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "$currencySymbol${formatter.format(totalExpense.toLong())}",
+                            text = maskableAmount(totalExpense),
                             color = ExpenseRed,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -285,13 +316,13 @@ fun AnalyticsScreen(
                     ) {
                         val surplus = totalIncome - totalExpense
                         Text(
-                            text = "Net Surplus: ${if (surplus < 0) "-" else ""}$currencySymbol${formatter.format(abs(surplus).toLong())}",
+                            text = "Net Surplus: ${if (surplus < 0 && isBalanceRevealed) "-" else ""}${maskableAmount(abs(surplus))}",
                             color = if (surplus >= 0) Color.White else ExpenseRed,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Avg: $currencySymbol${formatter.format((totalExpense / spanDays).toLong())} / day",
+                            text = "Avg: ${maskableAmount(totalExpense / spanDays)} / day",
                             color = Color(0xFF94A3B8),
                             fontSize = 12.sp
                         )
@@ -318,7 +349,7 @@ fun AnalyticsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Category Distribution",
                                 color = Color.White,
@@ -326,19 +357,39 @@ fun AnalyticsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Tap any category to highlight",
+                                text = "Tap any category to highlight or toggle its transactions",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 11.sp
                             )
                         }
-                        if (selectedCategoryKey != null) {
-                            Text(
-                                text = "Reset",
-                                color = PrimaryNeon,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { selectedCategoryKey = null }
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (state.categoryAnalytics.isNotEmpty()) {
+                                Text(
+                                    text = if (allExpanded) "Collapse" else "Expand All",
+                                    color = PrimaryNeon,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        expandedCategoryKeys = if (allExpanded) {
+                                            emptySet()
+                                        } else {
+                                            state.categoryAnalytics.map { it.key }.toSet()
+                                        }
+                                    }
+                                )
+                            }
+                            if (selectedCategoryKey != null) {
+                                Text(
+                                    text = "Reset",
+                                    color = PrimaryNeon,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { selectedCategoryKey = null }
+                                )
+                            }
                         }
                     }
 
@@ -361,54 +412,160 @@ fun AnalyticsScreen(
                             fontSize = 13.sp
                         )
                     } else {
-                        state.categoryAnalytics.forEach { cat ->
-                            val percent = if (totalExpense > 0) ((cat.totalAmount / totalExpense) * 100).toInt() else 0
-                            val isSelected = selectedCategoryKey == cat.key
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) Color(cat.colorHex).copy(alpha = 0.16f) else Color.Transparent)
-                                    .clickable {
-                                        selectedCategoryKey = if (isSelected) null else cat.key
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .background(Color(cat.colorHex), CircleShape)
-                                    )
-                                    Text(
-                                        text = "${cat.emoji} ${cat.displayName}",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            state.categoryAnalytics.forEach { cat ->
+                                val percent = if (totalExpense > 0) ((cat.totalAmount / totalExpense) * 100).toInt() else 0
+                                val isSelected = selectedCategoryKey == cat.key
+                                val isExpanded = expandedCategoryKeys.contains(cat.key)
+                                val catTransactions = transactionsByCategoryKey[cat.key].orEmpty()
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (isSelected) Color(cat.colorHex).copy(alpha = 0.14f)
+                                            else SurfaceDark.copy(alpha = 0.72f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) Color(cat.colorHex).copy(alpha = 0.6f) else BorderDark,
+                                            RoundedCornerShape(14.dp)
+                                        )
                                 ) {
-                                    Text(
-                                        text = "$percent%",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = "$currencySymbol${formatter.format(cat.totalAmount.toLong())}",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedCategoryKey = if (isSelected) null else cat.key
+                                                expandedCategoryKeys = if (isExpanded) {
+                                                    expandedCategoryKeys - cat.key
+                                                } else {
+                                                    expandedCategoryKeys + cat.key
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .background(Color(cat.colorHex), CircleShape)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "${cat.emoji} ${cat.displayName}",
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isSelected || isExpanded) FontWeight.Bold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${catTransactions.size} transaction${if (catTransactions.size == 1) "" else "s"}",
+                                                    color = Color(0xFF94A3B8),
+                                                    fontSize = 10.sp
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "$percent%",
+                                                color = Color(0xFF94A3B8),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = maskableAmount(cat.totalAmount),
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                                tint = Color(0xFF94A3B8),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (isExpanded && catTransactions.isNotEmpty()) {
+                                        HorizontalDivider(color = BorderDark.copy(alpha = 0.7f), thickness = 0.5.dp)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            catTransactions.forEach { tx ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(SurfaceElevated)
+                                                        .clickable { onEditTransaction(tx) }
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = tx.title,
+                                                            color = Color.White,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = buildString {
+                                                                append(txDateFormat.format(Date(tx.dateMillis)))
+                                                                append(" • ")
+                                                                append(tx.paymentMethod.displayName)
+                                                                if (!tx.bankName.isNullOrBlank()) {
+                                                                    append(" (${tx.bankName})")
+                                                                }
+                                                            },
+                                                            color = Color(0xFF94A3B8),
+                                                            fontSize = 10.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (tx.note.isNotBlank()) {
+                                                            Text(
+                                                                text = tx.note,
+                                                                color = Color(0xFF64748B),
+                                                                fontSize = 10.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        text = "-${maskableAmount(tx.amount)}",
+                                                        color = ExpenseRed,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

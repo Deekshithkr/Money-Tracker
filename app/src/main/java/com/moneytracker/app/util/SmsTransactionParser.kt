@@ -135,20 +135,96 @@ object SmsTransactionParser {
         return results
     }
 
+    private val EMAIL_FOOTER_IGNORE = listOf("click here")
+
     fun parseSmsBody(sender: String, body: String, dateMillis: Long): ProcessedSmsEntity? {
-        if (body.isBlank() || body.length < 12) return null
-        val lower = body.lowercase(Locale.ENGLISH)
+        return parseMessageCore(
+            uniqueKey = "$sender|$dateMillis|$body",
+            displaySender = sender,
+            bankDetectSender = sender,
+            parseText = body,
+            previewBody = body.trim(),
+            dateMillis = dateMillis,
+            hashPrefix = ""
+        )
+    }
+
+    fun parseEmailMessage(
+        uniqueId: String,
+        sender: String,
+        subject: String,
+        bodyText: String,
+        dateMillis: Long
+    ): ProcessedSmsEntity? {
+        val cleanSubject = subject.trim()
+        val cleanBody = bodyText.trim()
+        val combined = buildString {
+            if (cleanSubject.isNotBlank()) {
+                append(cleanSubject)
+                append('\n')
+            }
+            append(cleanBody.take(4000))
+        }
+        val cleanFrom = cleanEmailSender(sender)
+        val preview = buildString {
+            if (cleanSubject.isNotBlank()) {
+                append(cleanSubject)
+                if (cleanBody.isNotBlank()) append(" — ")
+            }
+            append(cleanBody.take(260))
+        }.ifBlank { combined.take(260) }
+
+        return parseMessageCore(
+            uniqueKey = "$uniqueId|$cleanFrom|$cleanSubject",
+            displaySender = "EMAIL • $cleanFrom",
+            bankDetectSender = "$sender $cleanSubject",
+            parseText = combined,
+            previewBody = preview,
+            dateMillis = dateMillis,
+            hashPrefix = "EMAIL:"
+        )
+    }
+
+    private fun cleanEmailSender(rawFrom: String): String {
+        val trimmed = rawFrom.trim()
+        val displayPart = trimmed.substringBefore('<').trim().trim('"')
+        val addrPart = trimmed.substringAfter('<', "").substringBefore('>').trim()
+        return displayPart.ifBlank { addrPart.ifBlank { trimmed.ifBlank { "Mail Alert" } } }.take(40)
+    }
+
+    private fun parseMessageCore(
+        uniqueKey: String,
+        displaySender: String,
+        bankDetectSender: String,
+        parseText: String,
+        previewBody: String,
+        dateMillis: Long,
+        hashPrefix: String
+    ): ProcessedSmsEntity? {
+        if (parseText.isBlank() || parseText.length < 12) return null
+        val lower = parseText.lowercase(Locale.ENGLISH)
 
         // Ignore OTPs, marketing offers, and future due alerts without actual txn
         val hasDebit = DEBIT_KEYWORDS.any { lower.contains(it) }
         val hasCredit = CREDIT_KEYWORDS.any { lower.contains(it) }
         if (!hasDebit && !hasCredit) return null
 
-        if (IGNORE_KEYWORDS.any { lower.contains(it) } && !(lower.contains("debited") || lower.contains("credited") || lower.contains("spent"))) {
+        val strictIgnoreKeywords = IGNORE_KEYWORDS.filterNot { it in EMAIL_FOOTER_IGNORE }
+        val hasStrongTxnVerb = lower.contains("debited") ||
+            lower.contains("credited") ||
+            lower.contains("spent") ||
+            lower.contains("withdrawn") ||
+            lower.contains("charged") ||
+            lower.contains("payment of")
+
+        if (strictIgnoreKeywords.any { lower.contains(it) } && !(lower.contains("debited") || lower.contains("credited") || lower.contains("spent"))) {
+            return null
+        }
+        if (EMAIL_FOOTER_IGNORE.any { lower.contains(it) } && !hasStrongTxnVerb) {
             return null
         }
 
-        val amount = extractAmount(body) ?: return null
+        val amount = extractAmount(parseText) ?: return null
         if (amount <= 0.0 || amount > 100_000_000.0) return null
 
         val type = when {
@@ -159,16 +235,16 @@ object SmsTransactionParser {
         }
 
         val method = detectPaymentMethod(lower)
-        val bankName = detectBankName(sender, body)
-        val last4 = LAST4_REGEX.find(body)?.groupValues?.getOrNull(1)
-        val merchant = extractMerchant(body, sender, bankName, type)
+        val bankName = detectBankName(bankDetectSender, parseText)
+        val last4 = LAST4_REGEX.find(parseText)?.groupValues?.getOrNull(1)
+        val merchant = extractMerchant(parseText, displaySender, bankName, type)
 
-        val hash = sha256("$sender|$dateMillis|$body")
+        val hash = "$hashPrefix${sha256(uniqueKey)}"
 
         return ProcessedSmsEntity(
             smsHash = hash,
-            sender = sender,
-            body = body.trim(),
+            sender = displaySender,
+            body = previewBody.trim(),
             dateMillis = dateMillis,
             parsedAmount = amount,
             detectedType = type,

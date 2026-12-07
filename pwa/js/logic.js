@@ -671,7 +671,8 @@ export function computeDashboardState(store, selectedBankId, dateFilter) {
       displayName: disp.name,
       emoji: disp.emoji,
       color,
-      totalAmount
+      totalAmount,
+      transactions: [...list].sort((a, b) => b.dateMillis - a.dateMillis)
     };
   }).sort((a, b) => b.totalAmount - a.totalAmount);
 

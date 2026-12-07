@@ -1,4 +1,4 @@
-import { escapeHtml, formatMoney } from './models.js';
+import { PaymentMethod, escapeHtml, formatMoney } from './models.js';
 
 export function renderDonutChartSvg(categoryAnalytics, totalExpense, currencySymbol, revealed, selectedIndex = -1) {
   if (!categoryAnalytics || categoryAnalytics.length === 0 || totalExpense <= 0) {
@@ -69,18 +69,41 @@ export function renderDonutChartSvg(categoryAnalytics, totalExpense, currencySym
         ${categoryAnalytics.map((item, idx) => {
           const pct = ((item.totalAmount / totalExpense) * 100).toFixed(1);
           const isSel = idx === selectedIndex;
+          const catTxs = item.transactions || [];
           return `
-            <button type="button" data-slice-idx="${idx}" class="card-elevated row-between" style="width:100%;text-align:left;border-color:${isSel ? item.color : 'var(--border)'};padding:9px 12px;">
-              <div class="row-gap" style="gap:8px;min-width:0;">
-                <span style="width:10px;height:10px;border-radius:50%;background:${escapeHtml(item.color)};flex-shrink:0;"></span>
-                <span style="font-size:16px;">${escapeHtml(item.emoji)}</span>
-                <span style="font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.displayName)}</span>
-              </div>
-              <div class="row-gap" style="gap:8px;flex-shrink:0;">
-                <span class="pill pill-slate">${pct}%</span>
-                <span style="font-weight:800;font-size:13px;">${formatMoney(item.totalAmount, currencySymbol, revealed)}</span>
-              </div>
-            </button>
+            <div class="card-elevated" style="border-color:${isSel ? item.color : 'var(--border)'};padding:9px 12px;">
+              <button type="button" data-slice-idx="${idx}" class="row-between" style="width:100%;text-align:left;background:transparent;border:none;padding:0;color:inherit;cursor:pointer;">
+                <div class="row-gap" style="gap:8px;min-width:0;">
+                  <span style="width:10px;height:10px;border-radius:50%;background:${escapeHtml(item.color)};flex-shrink:0;"></span>
+                  <span style="font-size:16px;">${escapeHtml(item.emoji)}</span>
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.displayName)}</div>
+                    <div style="font-size:10.5px;color:var(--text-secondary);">${catTxs.length} transaction${catTxs.length === 1 ? '' : 's'}</div>
+                  </div>
+                </div>
+                <div class="row-gap" style="gap:8px;flex-shrink:0;">
+                  <span class="pill pill-slate">${pct}%</span>
+                  <span style="font-weight:800;font-size:13px;">${formatMoney(item.totalAmount, currencySymbol, revealed)}</span>
+                </div>
+              </button>
+              ${catTxs.length > 0 ? `
+                <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:5px;">
+                  ${catTxs.map((tx) => {
+                    const pm = PaymentMethod[tx.paymentMethod]?.displayName || tx.paymentMethod || 'UPI';
+                    const dt = new Date(tx.dateMillis).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+                    return `
+                      <button type="button" data-action="edit-tx" data-id="${tx.id}" class="row-between" style="width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:inherit;cursor:pointer;">
+                        <div style="min-width:0;padding-right:8px;">
+                          <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(tx.title)}</div>
+                          <div style="font-size:10px;color:var(--text-secondary);">${escapeHtml(dt)} • ${escapeHtml(pm)}${tx.bankName ? ` (${escapeHtml(tx.bankName)})` : ''}</div>
+                        </div>
+                        <span style="font-size:12px;font-weight:700;color:var(--expense);flex-shrink:0;">-${formatMoney(tx.amount, currencySymbol, revealed)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+            </div>
           `;
         }).join('')}
       </div>

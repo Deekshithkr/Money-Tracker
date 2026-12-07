@@ -2,6 +2,7 @@ package com.moneytracker.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private var showBalancePinDialog by mutableStateOf(false)
     private var showCreatePinForBalanceDialog by mutableStateOf(false)
     private var balancePinError by mutableStateOf<String?>(null)
+    private var sharedMailPayload by mutableStateOf<Pair<String, String>?>(null)
     private var suppressNextBackgroundLock = false
     private var hasPromptedOnLaunch = false
     private var deviceCredRequestMode = 0 // 0 = unlock app, 1 = reveal balance
@@ -98,6 +100,7 @@ class MainActivity : ComponentActivity() {
         val lockEnabled = BiometricAuthHelper.isAppLockEnabled(this)
         isUnlocked = !lockEnabled
         isBalanceRevealed = !BiometricAuthHelper.isMaskBalancesEnabled(this)
+        handleIncomingShareIntent(intent)
 
         // Request Notification permission on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -144,6 +147,8 @@ class MainActivity : ComponentActivity() {
                         onMaskSettingChanged = { maskEnabled ->
                             isBalanceRevealed = !maskEnabled
                         },
+                        sharedMailPayload = sharedMailPayload,
+                        onConsumeSharedMail = { sharedMailPayload = null },
                         onBeforeExternalActivity = {
                             suppressNextBackgroundLock = true
                         }
@@ -208,6 +213,21 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showCreatePinForBalanceDialog = false }
                     )
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        if (incoming?.action == Intent.ACTION_SEND && incoming.type == "text/plain") {
+            val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            val sharedSubject = incoming.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+            if (sharedText.isNotBlank()) {
+                sharedMailPayload = sharedSubject to sharedText
             }
         }
     }

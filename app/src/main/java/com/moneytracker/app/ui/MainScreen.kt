@@ -84,6 +84,8 @@ fun MainScreen(
     onToggleRevealBalance: () -> Unit = {},
     onRequestRevealBalance: () -> Unit = {},
     onMaskSettingChanged: (Boolean) -> Unit = {},
+    sharedMailPayload: Pair<String, String>? = null,
+    onConsumeSharedMail: () -> Unit = {},
     onBeforeExternalActivity: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -91,6 +93,8 @@ fun MainScreen(
     val allTransactions by viewModel.allTransactions.collectAsState()
     val currencySymbol by viewModel.currencySymbol.collectAsState()
     val isScanningSms by viewModel.isScanningSms.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+    val mailState by viewModel.mailState.collectAsState()
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var recurringInitialTab by remember { mutableIntStateOf(0) }
@@ -104,6 +108,17 @@ fun MainScreen(
         val saved = GoogleAuthDriveHelper.getUserProfile(context)
         if (saved.isSignedIn) {
             viewModel.setUserProfile(saved)
+        }
+        viewModel.initMailState(context)
+        viewModel.checkForUpdates(context, silent = true)
+    }
+
+    LaunchedEffect(sharedMailPayload) {
+        if (sharedMailPayload != null) {
+            viewModel.parseAndSaveSharedEmailText(sharedMailPayload.first, sharedMailPayload.second) {
+                selectedTabIndex = 5
+            }
+            onConsumeSharedMail()
         }
     }
 
@@ -262,17 +277,24 @@ fun MainScreen(
                             editingTransaction = tx
                             showAddSheet = true
                         },
-                        onDeleteTransaction = { tx -> viewModel.deleteTransaction(tx) }
+                        onDeleteTransaction = { tx -> viewModel.deleteTransaction(tx) },
+                        availableUpdateTag = updateState.availableRelease?.tagName
                     )
                     1 -> AnalyticsScreen(
                         state = dashboardState,
                         currencySymbol = currencySymbol,
+                        isBalanceRevealed = isBalanceRevealed,
                         onPreviousMonth = { viewModel.goToPreviousMonth() },
                         onNextMonth = { viewModel.goToNextMonth() },
                         onSelectMonthOffset = { offset -> viewModel.selectMonthOffset(offset) },
                         onSelectCustomRange = { from, to -> viewModel.selectCustomDateRange(from, to) },
                         onSelectAllTime = { viewModel.selectAllTime() },
-                        onSelectBankFilter = { bankId -> viewModel.selectBankFilter(bankId) }
+                        onSelectBankFilter = { bankId -> viewModel.selectBankFilter(bankId) },
+                        onEditTransaction = { tx ->
+                            prefillSmsForAdd = null
+                            editingTransaction = tx
+                            showAddSheet = true
+                        }
                     )
                     2 -> CreditCardScreen(
                         state = dashboardState,
@@ -397,7 +419,18 @@ fun MainScreen(
                         smsMessages = dashboardState.visibleSmsMessages,
                         isScanning = isScanningSms,
                         currencySymbol = currencySymbol,
+                        mailState = mailState,
+                        onInitMailState = { viewModel.initMailState(context) },
                         onScanInbox = { viewModel.scanSmsMessages(context) },
+                        onScanMail = { viewModel.scanConnectedMail(context) },
+                        onConnectImapMail = { providerLabel, host, port, email, appPassword ->
+                            viewModel.connectAndScanImapMail(context, providerLabel, host, port, email, appPassword)
+                        },
+                        onConnectGmailOAuth = { email ->
+                            viewModel.connectAndScanGmailOAuth(context, email)
+                        },
+                        onDisconnectMail = { viewModel.disconnectMail(context) },
+                        onClearMailStatus = { viewModel.clearMailStatus() },
                         onAddFromSms = { sms ->
                             editingTransaction = null
                             prefillSmsForAdd = sms

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -127,7 +128,8 @@ fun DashboardScreen(
     onSelectCustomRange: (Long, Long) -> Unit = { _, _ -> },
     onSelectAllTime: () -> Unit = {},
     onEditTransaction: (TransactionEntity) -> Unit = {},
-    onDeleteTransaction: (TransactionEntity) -> Unit = {}
+    onDeleteTransaction: (TransactionEntity) -> Unit = {},
+    availableUpdateTag: String? = null
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale("en", "IN")) }
 
@@ -474,8 +476,8 @@ fun DashboardScreen(
             )
         }
 
-        // Quick 1-Click New Messages, Budget Warning & Overdue Recurring Alert Strip
-        if (state.pendingSmsCount > 0 || state.overdueRecurringCount > 0 || state.budgetAlertCount > 0) {
+        // Quick 1-Click Update, New Alerts, Budget Warning & Overdue Recurring Alert Strip
+        if (availableUpdateTag != null || state.pendingSmsCount > 0 || state.overdueRecurringCount > 0 || state.budgetAlertCount > 0) {
             item {
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(
@@ -484,6 +486,31 @@ fun DashboardScreen(
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (availableUpdateTag != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SurfaceElevated)
+                                .border(1.dp, PrimaryNeon.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                .clickable { onOpenSettings() }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "App Update Ready ($availableUpdateTag)",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text("Update →", color = PrimaryNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
                     if (state.pendingSmsCount > 0) {
                         Row(
                             modifier = Modifier
@@ -499,7 +526,7 @@ fun DashboardScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Default.MarkEmailUnread, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = "${state.pendingSmsCount} New Bank Message${if (state.pendingSmsCount > 1) "s" else ""} Ready",
+                                    text = "${state.pendingSmsCount} New SMS / Mail Alert${if (state.pendingSmsCount > 1) "s" else ""} Ready",
                                     color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold

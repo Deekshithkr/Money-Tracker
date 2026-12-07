@@ -1,6 +1,8 @@
 package com.moneytracker.app.ui.screens
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -38,14 +40,17 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,6 +91,7 @@ import com.moneytracker.app.ui.theme.IncomeGreen
 import com.moneytracker.app.ui.theme.PrimaryNeon
 import com.moneytracker.app.ui.theme.SurfaceDark
 import com.moneytracker.app.ui.theme.SurfaceElevated
+import com.moneytracker.app.update.AppUpdateHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +109,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val dashboardState by viewModel.dashboardState.collectAsState()
     val userProfile by viewModel.userProfile.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+
+    val currentVerName = remember { AppUpdateHelper.getCurrentVersionName(context) }
+    val currentVerCode = remember { AppUpdateHelper.getCurrentVersionCode(context) }
 
     var showAddAccountDialog by remember { mutableStateOf(false) }
     var editingBank by remember { mutableStateOf<BankAccountEntity?>(null) }
@@ -115,6 +125,20 @@ fun SettingsScreen(
     var maskBalancesEnabled by remember { mutableStateOf(BiometricAuthHelper.isMaskBalancesEnabled(context)) }
     var hasCustomPin by remember { mutableStateOf(BiometricAuthHelper.getCustomPin(context) != null) }
     var statusFeedbackMessage by remember { mutableStateOf<String?>(null) }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (AppUpdateHelper.canInstallPackages(context)) {
+            onBeforeExternalActivity()
+            val launched = viewModel.installDownloadedUpdateIfReady(context)
+            if (!launched) {
+                statusFeedbackMessage = "Tap 'Install Downloaded Update' to start installing the update APK."
+            }
+        } else {
+            statusFeedbackMessage = "Install permission is needed so MoneyTracker can apply downloaded updates."
+        }
+    }
 
     // Google Sign-In launcher
     val googleSignInLauncher = rememberLauncherForActivityResult(
@@ -210,6 +234,239 @@ fun SettingsScreen(
                         contentDescription = "Help & FAQ",
                         tint = PrimaryNeon
                     )
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 0. App Updates (Data-Safe In-App Updater)
+        // -------------------------------------------------------------
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+                border = BorderStroke(
+                    1.dp,
+                    if (updateState.availableRelease != null) PrimaryNeon.copy(alpha = 0.6f) else BorderDark
+                )
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "APP UPDATES & DATA-SAFE UPGRADE",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF9CA3AF),
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PrimaryNeon.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = PrimaryNeon,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Installed: v$currentVerName (Build $currentVerCode)",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Upgrades keep all existing transactions, cards, banks & loans",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        onClick = { viewModel.checkForUpdates(context, silent = false) },
+                        enabled = !updateState.isChecking && !updateState.isDownloading,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (updateState.availableRelease == null) PrimaryNeon else SurfaceDark
+                        )
+                    ) {
+                        if (updateState.isChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Checking GitHub Releases...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            Text(
+                                text = "Check for Updates",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (updateState.availableRelease == null) Color.White else PrimaryNeon
+                            )
+                        }
+                    }
+
+                    if (updateState.isUpToDate) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = IncomeGreen,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "MoneyTracker v$currentVerName is up to date.",
+                                color = IncomeGreen,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    val rel = updateState.availableRelease
+                    if (rel != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SurfaceDark)
+                                .border(1.dp, PrimaryNeon.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                .padding(12.dp)
+                        ) {
+                            val sizeMb = if (rel.apkSizeBytes > 0L) {
+                                " • %.1f MB".format(Locale.US, rel.apkSizeBytes / (1024.0 * 1024.0))
+                            } else ""
+                            Text(
+                                text = "Update Available: ${rel.tagName}$sizeMb",
+                                color = PrimaryNeon,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (rel.releaseNotes.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = rel.releaseNotes.take(400),
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Automatic pre-update JSON safety backup will be created before installing.",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 10.sp
+                            )
+
+                            if (updateState.isDownloading) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    progress = { (updateState.downloadProgress / 100f).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape),
+                                    color = PrimaryNeon,
+                                    trackColor = BorderDark
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Saving safety backup & downloading APK (${updateState.downloadProgress}%)...",
+                                    color = PrimaryNeon,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val readyApk = updateState.downloadedApkFile?.takeIf { it.exists() }
+                                Button(
+                                    onClick = {
+                                        if (readyApk != null && AppUpdateHelper.canInstallPackages(context)) {
+                                            onBeforeExternalActivity()
+                                            AppUpdateHelper.installApk(context, readyApk)
+                                        } else {
+                                            viewModel.downloadAndPrepareUpdate(
+                                                context = context,
+                                                release = rel,
+                                                onNeedInstallPermission = {
+                                                    onBeforeExternalActivity()
+                                                    installPermissionLauncher.launch(AppUpdateHelper.buildInstallPermissionIntent(context))
+                                                },
+                                                onReadyToInstall = { file ->
+                                                    onBeforeExternalActivity()
+                                                    AppUpdateHelper.installApk(context, file)
+                                                }
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
+                                ) {
+                                    Text(
+                                        text = if (readyApk != null) "Install Downloaded ${rel.tagName} APK" else "Update Now (${rel.tagName})",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            val backupPath = updateState.preUpdateBackupPath
+                            if (!backupPath.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Safety backup created: $backupPath",
+                                    color = IncomeGreen,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+
+                    val err = updateState.errorMessage
+                    if (!err.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(err, color = ExpenseRed, fontSize = 11.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onBeforeExternalActivity()
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateHelper.RELEASES_PAGE_URL))
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Open GitHub Releases", color = PrimaryNeon, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }
@@ -864,7 +1121,7 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Money Tracker v1.7.0 (Build 8)",
+                    text = "Money Tracker v1.8.0 (Build 9)",
                     color = Color(0xFF6B7280),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
