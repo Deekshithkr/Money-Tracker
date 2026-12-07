@@ -6,10 +6,11 @@ A modern, high-performance personal finance Android application built using **Je
 
 ## ✨ Key Features
 
-### 1. 📊 Expense & Cashflow Tracking
+### 1. 📊 Expense, Cashflow & Self Transfer Tracking
 - Add, categorize, and audit daily transactions with currency formatting.
 - Instant category tagging (Food & Dining, Groceries, Shopping, Transport, Bills, Entertainment, Health, Investments, etc.).
-- Filter and search transactions by date, merchant, note, and category.
+- **Bank-to-Bank Self Transfers (`⇄ Transfer`)**: Move funds between your own bank accounts cleanly—updating Source (`From`) outflow and Destination (`To`) inflow while keeping Combined Wealth, Income, Expenses, and Budgets completely unaffected.
+- Filter and search transactions by date, merchant, note, category, and source/destination bank.
 
 ### 2. 💳 Check Payment Methods & Rail Breakdown
 - Native tracking across all primary payment rails:

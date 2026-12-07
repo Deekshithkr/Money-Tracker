@@ -258,6 +258,12 @@ fun MainScreen(
                             defaultSheetType = TransactionType.INCOME
                             showAddSheet = true
                         },
+                        onQuickAddTransfer = {
+                            editingTransaction = null
+                            prefillSmsForAdd = null
+                            defaultSheetType = TransactionType.TRANSFER
+                            showAddSheet = true
+                        },
                         onAddBorrowed = {
                             showAddBorrowedSheet = true
                         },
@@ -323,6 +329,12 @@ fun MainScreen(
                         },
                         onDeleteCard = { card ->
                             viewModel.deleteCreditCard(card)
+                        },
+                        onSelfTransfer = {
+                            editingTransaction = null
+                            prefillSmsForAdd = null
+                            defaultSheetType = TransactionType.TRANSFER
+                            showAddSheet = true
                         },
                         onEditTransaction = { tx ->
                             prefillSmsForAdd = null
@@ -504,7 +516,7 @@ fun MainScreen(
                 editingTransaction = null
                 prefillSmsForAdd = null
             },
-            onSave = { title, amount, type, category, paymentMethod, cardId, bankId, bankName, note, dateMillis, smsHash, newAccountTypeChoice, newAccountName, newAccountLast4, newCardLimit, customCategoryName, customCategoryEmoji ->
+            onSave = { title, amount, type, category, paymentMethod, cardId, bankId, bankName, note, dateMillis, smsHash, newAccountTypeChoice, newAccountName, newAccountLast4, newCardLimit, customCategoryName, customCategoryEmoji, toBankId, toBankName ->
                 val existing = editingTransaction
                 if (existing != null) {
                     viewModel.updateTransaction(
@@ -517,6 +529,8 @@ fun MainScreen(
                             creditCardId = cardId,
                             bankAccountId = bankId,
                             bankName = bankName,
+                            toBankAccountId = toBankId,
+                            toBankName = toBankName,
                             note = note,
                             dateMillis = dateMillis,
                             customCategoryName = customCategoryName,
@@ -543,7 +557,9 @@ fun MainScreen(
                         newCardLimit = newCardLimit,
                         appContext = context,
                         customCategoryName = customCategoryName,
-                        customCategoryEmoji = customCategoryEmoji
+                        customCategoryEmoji = customCategoryEmoji,
+                        toBankAccountId = toBankId,
+                        toBankName = toBankName
                     )
                 }
             }

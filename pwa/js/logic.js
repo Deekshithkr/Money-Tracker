@@ -573,6 +573,22 @@ export const SmsTransactionParser = {
   }
 };
 
+/* ---------------- Bank Cash Flow Helper ---------------- */
+function calcBankInflow(bankId, txList) {
+  return txList
+    .filter((t) =>
+      (t.bankAccountId === bankId && t.type === TransactionType.INCOME) ||
+      (t.toBankAccountId === bankId && t.type === TransactionType.TRANSFER)
+    )
+    .reduce((s, t) => s + t.amount, 0);
+}
+
+function calcBankOutflow(bankId, txList) {
+  return txList
+    .filter((t) => t.bankAccountId === bankId && (t.type === TransactionType.EXPENSE || t.type === TransactionType.TRANSFER))
+    .reduce((s, t) => s + t.amount, 0);
+}
+
 /* ---------------- Dashboard State Computation ---------------- */
 export function computeDashboardState(store, selectedBankId, dateFilter) {
   const allTx = [...store.transactions].sort((a, b) => b.dateMillis - a.dateMillis);
@@ -589,13 +605,13 @@ export function computeDashboardState(store, selectedBankId, dateFilter) {
 
   const combinedIncomeAll = allTx.filter((t) => t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0);
   const combinedExpenseAll = allTx
-    .filter((t) => t.type === TransactionType.EXPENSE || t.type === TransactionType.TRANSFER)
+    .filter((t) => t.type === TransactionType.EXPENSE || (t.type === TransactionType.TRANSFER && t.toBankAccountId == null))
     .reduce((s, t) => s + t.amount, 0);
 
   const combinedBalance = banks.length > 0
     ? banks.reduce((sum, bank) => {
-        const inflow = allTx.filter((t) => t.bankAccountId === bank.id && t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0);
-        const outflow = allTx.filter((t) => t.bankAccountId === bank.id && (t.type === TransactionType.EXPENSE || t.type === TransactionType.TRANSFER)).reduce((s, t) => s + t.amount, 0);
+        const inflow = calcBankInflow(bank.id, allTx);
+        const outflow = calcBankOutflow(bank.id, allTx);
         return sum + (Number(bank.initialBalance) || 0) + inflow - outflow;
       }, 0)
     : combinedIncomeAll - combinedExpenseAll;
@@ -603,11 +619,11 @@ export function computeDashboardState(store, selectedBankId, dateFilter) {
   const periodAllTx = allTx.filter((t) => t.dateMillis >= dateFilter.startMillis && t.dateMillis <= dateFilter.endMillis);
 
   const bankCashFlows = banks.map((bank) => {
-    const allInflow = allTx.filter((t) => t.bankAccountId === bank.id && t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0);
-    const allOutflow = allTx.filter((t) => t.bankAccountId === bank.id && (t.type === TransactionType.EXPENSE || t.type === TransactionType.TRANSFER)).reduce((s, t) => s + t.amount, 0);
+    const allInflow = calcBankInflow(bank.id, allTx);
+    const allOutflow = calcBankOutflow(bank.id, allTx);
 
-    const periodInflow = periodAllTx.filter((t) => t.bankAccountId === bank.id && t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0);
-    const periodOutflow = periodAllTx.filter((t) => t.bankAccountId === bank.id && (t.type === TransactionType.EXPENSE || t.type === TransactionType.TRANSFER)).reduce((s, t) => s + t.amount, 0);
+    const periodInflow = calcBankInflow(bank.id, periodAllTx);
+    const periodOutflow = calcBankOutflow(bank.id, periodAllTx);
 
     return {
       bank,
@@ -620,7 +636,7 @@ export function computeDashboardState(store, selectedBankId, dateFilter) {
 
   const scopedPeriodTx = selectedBankId == null
     ? periodAllTx
-    : periodAllTx.filter((t) => t.bankAccountId === selectedBankId);
+    : periodAllTx.filter((t) => t.bankAccountId === selectedBankId || t.toBankAccountId === selectedBankId);
 
   const displayBalance = selectedBankId == null
     ? combinedBalance
@@ -714,7 +730,10 @@ export function computeDashboardState(store, selectedBankId, dateFilter) {
     const mStart = new Date(nowRef.getFullYear(), nowRef.getMonth() - (baseOffset + i), 1, 0, 0, 0, 0);
     const mEnd = new Date(mStart.getFullYear(), mStart.getMonth() + 1, 0, 23, 59, 59, 999);
     const scoped = allTx.filter(
-      (t) => t.dateMillis >= mStart.getTime() && t.dateMillis <= mEnd.getTime() && (selectedBankId == null || t.bankAccountId === selectedBankId)
+      (t) =>
+        t.dateMillis >= mStart.getTime() &&
+        t.dateMillis <= mEnd.getTime() &&
+        (selectedBankId == null || t.bankAccountId === selectedBankId || t.toBankAccountId === selectedBankId)
     );
     trendData.push({
       monthLabel: monthNames[mStart.getMonth()],
@@ -855,6 +874,8 @@ export function parseBackupJson(jsonString) {
     paymentMethod: validPM.has(o.paymentMethod) ? o.paymentMethod : 'UPI',
     bankAccountId: o.bankAccountId != null ? Number(o.bankAccountId) : null,
     bankName: o.bankName || null,
+    toBankAccountId: o.toBankAccountId != null ? Number(o.toBankAccountId) : null,
+    toBankName: o.toBankName || null,
     creditCardId: o.creditCardId != null ? Number(o.creditCardId) : null,
     dateMillis: Number(o.dateMillis) || Date.now(),
     note: String(o.note || ''),
@@ -1018,8 +1039,8 @@ export function buildExcelCsv(store) {
   const totalExpense = transactions.filter((t) => t.type === 'EXPENSE').reduce((s, t) => s + t.amount, 0);
   const netCashFlow = totalIncome - totalExpense;
   const totalBankBalance = bankAccounts.reduce((sum, b) => {
-    const inf = transactions.filter((t) => t.bankAccountId === b.id && t.type === 'INCOME').reduce((s, t) => s + t.amount, 0);
-    const out = transactions.filter((t) => t.bankAccountId === b.id && (t.type === 'EXPENSE' || t.type === 'TRANSFER')).reduce((s, t) => s + t.amount, 0);
+    const inf = calcBankInflow(b.id, transactions);
+    const out = calcBankOutflow(b.id, transactions);
     return sum + (Number(b.initialBalance) || 0) + inf - out;
   }, 0);
   const totalCardDebt = creditCards.reduce((sum, c) => {
@@ -1047,8 +1068,8 @@ export function buildExcelCsv(store) {
     csv += `Default Wallet,Liquid Cash,-,0.00,${totalIncome.toFixed(2)},${totalExpense.toFixed(2)},${netCashFlow.toFixed(2)},${netCashFlow.toFixed(2)}\n`;
   } else {
     for (const b of bankAccounts) {
-      const inf = transactions.filter((t) => t.bankAccountId === b.id && t.type === 'INCOME').reduce((s, t) => s + t.amount, 0);
-      const out = transactions.filter((t) => t.bankAccountId === b.id && (t.type === 'EXPENSE' || t.type === 'TRANSFER')).reduce((s, t) => s + t.amount, 0);
+      const inf = calcBankInflow(b.id, transactions);
+      const out = calcBankOutflow(b.id, transactions);
       const net = inf - out;
       const cur = (Number(b.initialBalance) || 0) + net;
       const typeName = BankAccountType[b.accountType]?.displayName || b.accountType;
@@ -1079,7 +1100,9 @@ export function buildExcelCsv(store) {
   csv += '========================================================================\n';
   csv += 'Date,Merchant / Title,Type,Category,Amount,Payment Method,Bank / Card,Notes\n';
   for (const tx of transactions) {
-    const bankOrCard = tx.bankName || creditCards.find((c) => c.id === tx.creditCardId)?.cardName || '-';
+    const bankOrCard = (tx.type === 'TRANSFER' && tx.toBankAccountId != null)
+      ? `${tx.bankName || 'Bank'} -> ${tx.toBankName || 'Bank'}`
+      : (tx.bankName || creditCards.find((c) => c.id === tx.creditCardId)?.cardName || '-');
     const pmName = PaymentMethod[tx.paymentMethod]?.displayName || tx.paymentMethod;
     csv += `${fmtDt(tx.dateMillis)},${escapeCsv(tx.title)},${tx.type},${escapeCsv(getTxCategoryDisplay(tx).name)},${Number(tx.amount).toFixed(2)},${escapeCsv(pmName)},${escapeCsv(bankOrCard)},${escapeCsv(tx.note)}\n`;
   }

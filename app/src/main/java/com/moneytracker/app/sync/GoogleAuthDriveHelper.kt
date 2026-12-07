@@ -173,6 +173,8 @@ object GoogleAuthDriveHelper {
             obj.put("paymentMethod", tx.paymentMethod.name)
             obj.put("bankAccountId", tx.bankAccountId ?: JSONObject.NULL)
             obj.put("bankName", tx.bankName ?: JSONObject.NULL)
+            obj.put("toBankAccountId", tx.toBankAccountId ?: JSONObject.NULL)
+            obj.put("toBankName", tx.toBankName ?: JSONObject.NULL)
             obj.put("creditCardId", tx.creditCardId ?: JSONObject.NULL)
             obj.put("dateMillis", tx.dateMillis)
             obj.put("note", tx.note)
@@ -415,6 +417,8 @@ object GoogleAuthDriveHelper {
                             paymentMethod = try { PaymentMethod.valueOf(obj.optString("paymentMethod", "UPI")) } catch (_: Exception) { PaymentMethod.UPI },
                             bankAccountId = if (obj.has("bankAccountId") && !obj.isNull("bankAccountId")) obj.optLong("bankAccountId") else null,
                             bankName = if (obj.has("bankName") && !obj.isNull("bankName")) obj.optString("bankName") else null,
+                            toBankAccountId = if (obj.has("toBankAccountId") && !obj.isNull("toBankAccountId")) obj.optLong("toBankAccountId") else null,
+                            toBankName = if (obj.has("toBankName") && !obj.isNull("toBankName")) obj.optString("toBankName") else null,
                             creditCardId = if (obj.has("creditCardId") && !obj.isNull("creditCardId")) obj.optLong("creditCardId") else null,
                             dateMillis = obj.optLong("dateMillis", System.currentTimeMillis()),
                             note = obj.optString("note", ""),

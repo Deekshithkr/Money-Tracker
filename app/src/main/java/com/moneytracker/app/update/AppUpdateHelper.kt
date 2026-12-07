@@ -51,9 +51,9 @@ object AppUpdateHelper {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            info.versionName ?: "1.8.0"
+            info.versionName ?: "1.9.0"
         } catch (_: Exception) {
-            "1.8.0"
+            "1.9.0"
         }
     }
 

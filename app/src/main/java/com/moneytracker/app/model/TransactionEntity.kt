@@ -22,11 +22,18 @@ data class TransactionEntity(
     val borrowedItemId: Long? = null,
     val smsHash: String? = null,
     val customCategoryName: String? = null,
-    val customCategoryEmoji: String? = null
+    val customCategoryEmoji: String? = null,
+    val toBankAccountId: Long? = null,
+    val toBankName: String? = null
 ) {
+    val isSelfTransfer: Boolean
+        get() = type == TransactionType.TRANSFER && toBankAccountId != null
+
     val displayCategoryName: String
-        get() = customCategoryName?.takeIf { it.isNotBlank() } ?: category.displayName
+        get() = if (isSelfTransfer) "Self Transfer"
+        else customCategoryName?.takeIf { it.isNotBlank() } ?: category.displayName
 
     val displayCategoryEmoji: String
-        get() = customCategoryEmoji?.takeIf { it.isNotBlank() } ?: category.emoji
+        get() = if (isSelfTransfer) "⇄"
+        else customCategoryEmoji?.takeIf { it.isNotBlank() } ?: category.emoji
 }

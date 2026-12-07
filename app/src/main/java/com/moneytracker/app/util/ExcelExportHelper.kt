@@ -48,11 +48,7 @@ object ExcelExportHelper {
         val totalIncome = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
         val totalExpense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
         val netCashFlow = totalIncome - totalExpense
-        val totalBankBalance = bankAccounts.sumOf { bank ->
-            val inflow = transactions.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-            val outflow = transactions.filter { it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER) }.sumOf { it.amount }
-            bank.initialBalance + inflow - outflow
-        }
+        val totalBankBalance = BankCashFlowCalculator.computeCombinedBalance(bankAccounts, transactions)
         val totalCardDebt = creditCards.sumOf { card ->
             val charged = transactions.filter { it.creditCardId == card.id && it.type == TransactionType.EXPENSE }.sumOf { it.amount }
             val settled = transactions.filter { it.creditCardId == card.id && it.type == TransactionType.TRANSFER }.sumOf { it.amount }
@@ -86,18 +82,15 @@ object ExcelExportHelper {
                 .append("%.2f".format(netCashFlow)).append("\n")
         } else {
             bankAccounts.forEach { bank ->
-                val inflow = transactions.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-                val outflow = transactions.filter { it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER) }.sumOf { it.amount }
-                val netFlow = inflow - outflow
-                val currentBal = bank.initialBalance + netFlow
+                val metrics = BankCashFlowCalculator.computeBankMetrics(bank, transactions)
                 sb.append(escapeCsv(bank.bankName)).append(",")
                     .append(escapeCsv(bank.accountType.displayName)).append(",")
                     .append(if (bank.accountNumberLast4.isNotBlank()) "xx" + bank.accountNumberLast4 else "-").append(",")
                     .append("%.2f".format(bank.initialBalance)).append(",")
-                    .append("%.2f".format(inflow)).append(",")
-                    .append("%.2f".format(outflow)).append(",")
-                    .append("%.2f".format(netFlow)).append(",")
-                    .append("%.2f".format(currentBal)).append("\n")
+                    .append("%.2f".format(metrics.allTimeInflow)).append(",")
+                    .append("%.2f".format(metrics.allTimeOutflow)).append(",")
+                    .append("%.2f".format(metrics.allTimeNet)).append(",")
+                    .append("%.2f".format(metrics.currentBalance)).append("\n")
             }
         }
         sb.append("\n")
@@ -133,7 +126,11 @@ object ExcelExportHelper {
         sb.append("Date,Merchant / Title,Type,Category,Amount (INR),Payment Method,Bank / Card,Notes\n")
 
         transactions.sortedByDescending { it.dateMillis }.forEach { tx ->
-            val bankOrCard = tx.bankName ?: creditCards.find { it.id == tx.creditCardId }?.cardName ?: "-"
+            val bankOrCard = if (tx.isSelfTransfer) {
+                "${tx.bankName ?: "Bank"} -> ${tx.toBankName ?: "Bank"}"
+            } else {
+                tx.bankName ?: creditCards.find { it.id == tx.creditCardId }?.cardName ?: "-"
+            }
             sb.append(dateFormat.format(Date(tx.dateMillis))).append(",")
                 .append(escapeCsv(tx.title)).append(",")
                 .append(tx.type.name).append(",")

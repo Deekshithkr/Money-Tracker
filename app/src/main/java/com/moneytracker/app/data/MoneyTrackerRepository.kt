@@ -394,11 +394,13 @@ class MoneyTrackerRepository(
     suspend fun updateBankAccount(bank: BankAccountEntity) = database.withTransaction {
         bankAccountDao.updateBankAccount(bank)
         transactionDao.updateBankNameForAccount(bank.id, bank.bankName)
+        transactionDao.updateToBankNameForAccount(bank.id, bank.bankName)
         borrowedDao.updateLentBankName(bank.id, bank.bankName)
     }
 
     suspend fun deleteBankAccount(bank: BankAccountEntity) = database.withTransaction {
         transactionDao.clearBankReference(bank.id)
+        transactionDao.clearToBankReference(bank.id)
         recurringDao.clearBankReference(bank.id)
         borrowedDao.clearBankReference(bank.id)
         bankAccountDao.deleteBankAccount(bank)

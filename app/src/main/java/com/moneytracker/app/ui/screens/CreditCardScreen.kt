@@ -87,6 +87,7 @@ fun CreditCardScreen(
     onUpdateBank: (BankAccountEntity) -> Unit = {},
     onDeleteBank: (BankAccountEntity) -> Unit = {},
     onDeleteCard: (CreditCardEntity) -> Unit = {},
+    onSelfTransfer: () -> Unit = {},
     onEditTransaction: (TransactionEntity) -> Unit = {},
     onDeleteTransaction: (TransactionEntity) -> Unit = {},
     onPreviousMonth: () -> Unit = {},
@@ -224,13 +225,37 @@ fun CreditCardScreen(
         // BANK ACCOUNTS SECTION
         if (accountScope == 0 || accountScope == 1) {
             item {
-                Text(
-                    text = "Bank Accounts (${state.bankAccounts.size})",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Bank Accounts (${state.bankAccounts.size})",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (state.bankAccounts.size >= 2) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PrimaryNeon.copy(alpha = 0.16f))
+                                .border(1.dp, PrimaryNeon.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .clickable { onSelfTransfer() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "⇄ Self Transfer",
+                                color = PrimaryNeon,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
 
             if (state.bankCashFlows.isEmpty()) {

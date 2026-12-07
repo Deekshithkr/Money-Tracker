@@ -80,7 +80,8 @@ fun TransactionsScreen(
                 tx.title.contains(searchQuery, ignoreCase = true) ||
                 tx.displayCategoryName.contains(searchQuery, ignoreCase = true) ||
                 tx.note.contains(searchQuery, ignoreCase = true) ||
-                (tx.bankName?.contains(searchQuery, ignoreCase = true) == true)
+                (tx.bankName?.contains(searchQuery, ignoreCase = true) == true) ||
+                (tx.toBankName?.contains(searchQuery, ignoreCase = true) == true)
 
             val matchesFilter = when (selectedFilter) {
                 "EXPENSE" -> tx.type == TransactionType.EXPENSE
@@ -202,7 +203,7 @@ fun TransactionsScreen(
                     "CREDIT_CARD" to "💳 Credit Cards",
                     "UPI" to "📱 UPI",
                     "CASH" to "💵 Cash",
-                    "TRANSFER" to "⇄ Settlements"
+                    "TRANSFER" to "⇄ Transfers"
                 )
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -256,8 +257,13 @@ fun TransactionsScreen(
             containerColor = Color(0xFF1E293B),
             title = { Text("Delete Transaction?", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
+                val txSign = when (tx.type) {
+                    TransactionType.EXPENSE -> "-"
+                    TransactionType.INCOME -> "+"
+                    TransactionType.TRANSFER -> "⇄"
+                }
                 Text(
-                    "Are you sure you want to delete \"${tx.title}\" (${if (tx.type == TransactionType.EXPENSE) "-" else "+"}$currencySymbol${formatter.format(tx.amount.toLong())})? All linked balances, loans, and card totals will update automatically.",
+                    "Are you sure you want to delete \"${tx.title}\" ($txSign$currencySymbol${formatter.format(tx.amount.toLong())})? All linked balances, loans, and card totals will update automatically.",
                     color = Color(0xFFCBD5E1)
                 )
             },

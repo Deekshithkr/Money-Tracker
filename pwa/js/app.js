@@ -216,24 +216,29 @@ function addOrUpdateTransaction(payload, editingId = null) {
     }
   }
 
+  const isSelfTransfer = payload.type === 'TRANSFER' && payload.toBankAccountId != null;
+
   if (editingId != null) {
     const idx = store.transactions.findIndex((t) => t.id === editingId);
     if (idx >= 0) {
       const old = store.transactions[idx];
+      const keepBank = isSelfTransfer || (finalMethod !== 'CREDIT_CARD' && finalMethod !== 'CASH');
       const updated = {
         ...old,
         title: payload.title,
         amount: Number(payload.amount),
         type: payload.type,
-        category: payload.category,
-        paymentMethod: finalMethod,
-        creditCardId: finalMethod === 'CREDIT_CARD' ? finalCardId : null,
-        bankAccountId: finalMethod !== 'CREDIT_CARD' && finalMethod !== 'CASH' ? finalBankId : null,
-        bankName: finalMethod !== 'CREDIT_CARD' && finalMethod !== 'CASH' ? finalBankName : null,
+        category: isSelfTransfer ? 'OTHER' : payload.category,
+        paymentMethod: isSelfTransfer && finalMethod === 'CREDIT_CARD' ? 'UPI' : finalMethod,
+        creditCardId: !isSelfTransfer && finalMethod === 'CREDIT_CARD' ? finalCardId : null,
+        bankAccountId: keepBank ? finalBankId : null,
+        bankName: keepBank ? finalBankName : null,
+        toBankAccountId: isSelfTransfer ? Number(payload.toBankAccountId) : null,
+        toBankName: isSelfTransfer ? (payload.toBankName || null) : null,
         dateMillis: payload.dateMillis,
         note: payload.note || '',
-        customCategoryName: payload.customCategoryName || null,
-        customCategoryEmoji: payload.customCategoryEmoji || null
+        customCategoryName: isSelfTransfer ? null : (payload.customCategoryName || null),
+        customCategoryEmoji: isSelfTransfer ? null : (payload.customCategoryEmoji || null)
       };
       store.transactions[idx] = updated;
 
@@ -248,24 +253,27 @@ function addOrUpdateTransaction(payload, editingId = null) {
     }
   } else {
     const newId = nextEntityId();
+    const keepBank = isSelfTransfer || (finalMethod !== 'CREDIT_CARD' && finalMethod !== 'CASH');
     store.transactions.push({
       id: newId,
       title: payload.title,
       amount: Number(payload.amount),
       type: payload.type,
-      category: payload.category,
-      paymentMethod: finalMethod,
-      creditCardId: finalMethod === 'CREDIT_CARD' ? finalCardId : null,
-      bankAccountId: finalMethod !== 'CREDIT_CARD' && finalMethod !== 'CASH' ? finalBankId : null,
-      bankName: finalMethod !== 'CREDIT_CARD' && finalMethod !== 'CASH' ? finalBankName : null,
+      category: isSelfTransfer ? 'OTHER' : payload.category,
+      paymentMethod: isSelfTransfer && finalMethod === 'CREDIT_CARD' ? 'UPI' : finalMethod,
+      creditCardId: !isSelfTransfer && finalMethod === 'CREDIT_CARD' ? finalCardId : null,
+      bankAccountId: keepBank ? finalBankId : null,
+      bankName: keepBank ? finalBankName : null,
+      toBankAccountId: isSelfTransfer ? Number(payload.toBankAccountId) : null,
+      toBankName: isSelfTransfer ? (payload.toBankName || null) : null,
       dateMillis: payload.dateMillis || Date.now(),
       note: payload.note || '',
       isRecurring: false,
       recurringItemId: null,
       borrowedItemId: null,
       smsHash: payload.smsHash || null,
-      customCategoryName: payload.customCategoryName || null,
-      customCategoryEmoji: payload.customCategoryEmoji || null
+      customCategoryName: isSelfTransfer ? null : (payload.customCategoryName || null),
+      customCategoryEmoji: isSelfTransfer ? null : (payload.customCategoryEmoji || null)
     });
 
     if (payload.smsHash) {
@@ -366,12 +374,15 @@ function renderDateFilterBar(state) {
 }
 
 function renderTransactionRow(tx, state, currency, revealed) {
-  const catDisp = getTxCategoryDisplay(tx);
+  const isSelfTransfer = tx.type === 'TRANSFER' && tx.toBankAccountId != null;
+  const catDisp = isSelfTransfer ? { name: 'Self Transfer', emoji: '⇄' } : getTxCategoryDisplay(tx);
   const pm = PaymentMethod[tx.paymentMethod] || PaymentMethod.UPI;
   const sign = tx.type === 'INCOME' ? '+' : tx.type === 'TRANSFER' ? '⇄ ' : '-';
   const cls = tx.type === 'INCOME' ? 'income' : tx.type === 'TRANSFER' ? 'transfer' : 'expense';
   const card = tx.creditCardId ? state.creditCards.find((c) => c.id === tx.creditCardId) : null;
-  const sourceLabel = card ? `${card.cardName} ••${card.last4Digits}` : (tx.bankName || pm.displayName);
+  const sourceLabel = isSelfTransfer
+    ? `${tx.bankName || 'Bank'} → ${tx.toBankName || 'Bank'}`
+    : (card ? `${card.cardName} ••${card.last4Digits}` : (tx.bankName || pm.displayName));
 
   return `
     <div class="tx-item">
@@ -495,6 +506,7 @@ function renderOverview(state) {
       <div class="quick-actions">
         <button type="button" class="quick-action-btn expense" data-action="open-add-tx" data-type="EXPENSE">➖ Add Expense</button>
         <button type="button" class="quick-action-btn income" data-action="open-add-tx" data-type="INCOME">➕ Add Income</button>
+        <button type="button" class="quick-action-btn" data-action="open-add-tx" data-type="TRANSFER">⇄ Self Transfer</button>
         <button type="button" class="quick-action-btn" data-action="open-add-borrowed">🤝 Split / Lend</button>
       </div>
 
@@ -747,6 +759,7 @@ function renderAccounts(state) {
       <div>
         <div class="section-header">
           <h2 class="section-title">🏦 Bank Accounts (${state.bankCashFlows.length})</h2>
+          ${state.bankCashFlows.length >= 2 ? `<button type="button" class="btn btn-outline btn-sm" data-action="open-add-tx" data-type="TRANSFER">⇄ Self Transfer</button>` : ''}
         </div>
         ${state.bankCashFlows.length === 0 ? `
           <div class="card empty-state">
@@ -1214,7 +1227,7 @@ function renderHistory(state) {
     }
     if (q) {
       const disp = getTxCategoryDisplay(tx);
-      const hay = `${tx.title} ${tx.note} ${tx.bankName || ''} ${disp.name}`.toLowerCase();
+      const hay = `${tx.title} ${tx.note} ${tx.bankName || ''} ${tx.toBankName || ''} ${disp.name}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1536,7 +1549,10 @@ function renderModal() {
     const initDate = toDateInputValue(editing ? editing.dateMillis : (sms ? sms.dateMillis : Date.now()));
     const initNote = editing ? editing.note : '';
 
-    let matchedBank = editing ? store.bankAccounts.find((b) => b.id === editing.bankAccountId) : null;
+    let matchedBank = editing ? store.bankAccounts.find((b) => b.id === editing.bankAccountId) : (initType === 'TRANSFER' ? store.bankAccounts[0] || null : null);
+    const matchedToBank = editing
+      ? store.bankAccounts.find((b) => b.id === editing.toBankAccountId) || null
+      : (initType === 'TRANSFER' ? store.bankAccounts.find((b) => b.id !== matchedBank?.id) || null : null);
     let matchedCard = editing ? store.creditCards.find((c) => c.id === editing.creditCardId) : null;
     if (sms) {
       if (initMethod === 'CREDIT_CARD') {
@@ -1546,10 +1562,11 @@ function renderModal() {
       }
     }
     const unmatchedSmsIssuer = sms && !matchedBank && !matchedCard && (sms.detectedBankName || sms.detectedCardLast4);
+    const isInitTransfer = initType === 'TRANSFER';
 
     body = `
       <div class="row-between" style="margin-bottom:14px;">
-        <h2 style="margin:0;font-size:18px;font-weight:800;">${editing ? 'Edit Transaction' : 'Add Transaction'}</h2>
+        <h2 id="tx-modal-heading" style="margin:0;font-size:18px;font-weight:800;">${editing ? 'Edit Transaction' : isInitTransfer ? 'Bank Self Transfer' : 'Add Transaction'}</h2>
         <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">✕</button>
       </div>
       <form id="tx-form">
@@ -1562,7 +1579,7 @@ function renderModal() {
             <select name="type" id="tx-type-select" class="select">
               <option value="EXPENSE" ${initType === 'EXPENSE' ? 'selected' : ''}>➖ Expense</option>
               <option value="INCOME" ${initType === 'INCOME' ? 'selected' : ''}>➕ Income</option>
-              <option value="TRANSFER" ${initType === 'TRANSFER' ? 'selected' : ''}>⇄ Transfer / Bill Pay</option>
+              <option value="TRANSFER" ${initType === 'TRANSFER' ? 'selected' : ''}>⇄ Bank Self Transfer</option>
             </select>
             ${!editing ? `<button type="button" class="btn btn-outline btn-sm" data-action="switch-to-lent">🤝 Lend / Split</button>` : ''}
           </div>
@@ -1570,8 +1587,8 @@ function renderModal() {
 
         <div class="grid-2" style="gap:10px;">
           <div class="field">
-            <label for="tx-title">Title / Merchant</label>
-            <input id="tx-title" name="title" class="input" required value="${escapeHtml(initTitle)}" placeholder="e.g. Swiggy, Salary, Rent" />
+            <label for="tx-title" id="tx-title-label">${isInitTransfer ? 'Transfer Label (optional)' : 'Title / Merchant'}</label>
+            <input id="tx-title" name="title" class="input" ${isInitTransfer ? '' : 'required'} value="${escapeHtml(initTitle)}" placeholder="${isInitTransfer ? 'Auto-fills From → To' : 'e.g. Swiggy, Salary, Rent'}" />
           </div>
           <div class="field">
             <label for="tx-amount">Amount (${escapeHtml(store.appPreferences.currencySymbol)})</label>
@@ -1580,7 +1597,7 @@ function renderModal() {
         </div>
 
         <div class="grid-2" style="gap:10px;">
-          <div class="field">
+          <div class="field" id="tx-category-wrap" style="${isInitTransfer ? 'display:none;' : ''}">
             <label for="tx-category">Category</label>
             <select id="tx-category" name="categorySelection" class="select">
               ${Object.values(Category).map((c) => `
@@ -1592,7 +1609,7 @@ function renderModal() {
             </select>
           </div>
           <div class="field">
-            <label for="tx-method">Payment Method</label>
+            <label for="tx-method">${isInitTransfer ? 'Transfer Mode' : 'Payment Method'}</label>
             <select id="tx-method" name="paymentMethod" class="select">
               ${Object.values(PaymentMethod).map((pm) => `
                 <option value="${pm.key}" ${initMethod === pm.key ? 'selected' : ''}>${pm.icon} ${escapeHtml(pm.displayName)}</option>
@@ -1603,13 +1620,20 @@ function renderModal() {
 
         <div class="grid-2" style="gap:10px;">
           <div class="field">
-            <label for="tx-bank">Bank Account (for UPI/Bank/Debit)</label>
+            <label for="tx-bank" id="tx-bank-label">${isInitTransfer ? 'From Bank Account *' : 'Bank Account (for UPI/Bank/Debit)'}</label>
             <select id="tx-bank" name="bankAccountId" class="select">
               <option value="">None / Unlinked</option>
               ${store.bankAccounts.map((b) => `<option value="${b.id}" ${matchedBank?.id === b.id ? 'selected' : ''}>🏦 ${escapeHtml(b.bankName)}${b.accountNumberLast4 ? ` ••${escapeHtml(b.accountNumberLast4)}` : ''}</option>`).join('')}
             </select>
           </div>
-          <div class="field">
+          <div class="field" id="tx-to-bank-wrap" style="${isInitTransfer ? '' : 'display:none;'}">
+            <label for="tx-to-bank">To Bank Account *</label>
+            <select id="tx-to-bank" name="toBankAccountId" class="select">
+              <option value="">None / Card Settlement</option>
+              ${store.bankAccounts.map((b) => `<option value="${b.id}" ${matchedToBank?.id === b.id ? 'selected' : ''}>🏦 ${escapeHtml(b.bankName)}${b.accountNumberLast4 ? ` ••${escapeHtml(b.accountNumberLast4)}` : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" id="tx-card-wrap" style="${isInitTransfer ? 'display:none;' : ''}">
             <label for="tx-card">Credit Card (if Card)</label>
             <select id="tx-card" name="creditCardId" class="select">
               <option value="">None / Unlinked</option>
@@ -2300,7 +2324,10 @@ document.addEventListener('click', async (e) => {
       const id = Number(target.dataset.id);
       if (confirm('Delete this bank account? Transactions will be preserved as unlinked.')) {
         store.bankAccounts = store.bankAccounts.filter((b) => b.id !== id);
-        store.transactions.forEach((t) => { if (t.bankAccountId === id) { t.bankAccountId = null; t.bankName = null; } });
+        store.transactions.forEach((t) => {
+          if (t.bankAccountId === id) { t.bankAccountId = null; t.bankName = null; }
+          if (t.toBankAccountId === id) { t.toBankAccountId = null; t.toBankName = null; }
+        });
         store.recurringItems.forEach((r) => { if (r.linkedBankAccountId === id) r.linkedBankAccountId = null; });
         store.borrowedItems.forEach((b) => { if (b.lentBankAccountId === id) { b.lentBankAccountId = null; b.lentBankName = null; } });
         if (ui.selectedBankId === id) ui.selectedBankId = null;
@@ -2666,6 +2693,26 @@ document.addEventListener('change', async (e) => {
     return;
   }
 
+  if (e.target.id === 'tx-type-select') {
+    const isTransfer = e.target.value === 'TRANSFER';
+    const catWrap = document.getElementById('tx-category-wrap');
+    const cardWrap = document.getElementById('tx-card-wrap');
+    const toBankWrap = document.getElementById('tx-to-bank-wrap');
+    const bankLabel = document.getElementById('tx-bank-label');
+    const titleLabel = document.getElementById('tx-title-label');
+    const titleInput = document.getElementById('tx-title');
+    if (catWrap) catWrap.style.display = isTransfer ? 'none' : '';
+    if (cardWrap) cardWrap.style.display = isTransfer ? 'none' : '';
+    if (toBankWrap) toBankWrap.style.display = isTransfer ? '' : 'none';
+    if (bankLabel) bankLabel.textContent = isTransfer ? 'From Bank Account *' : 'Bank Account (for UPI/Bank/Debit)';
+    if (titleLabel) titleLabel.textContent = isTransfer ? 'Transfer Label (optional)' : 'Title / Merchant';
+    if (titleInput) {
+      titleInput.required = !isTransfer;
+      titleInput.placeholder = isTransfer ? 'Auto-fills From → To' : 'e.g. Swiggy, Salary, Rent';
+    }
+    return;
+  }
+
   if (e.target.id === 'hist-type') {
     ui.historyType = e.target.value;
     renderApp();
@@ -2708,20 +2755,45 @@ document.addEventListener('submit', async (e) => {
       category = catSel.slice('ENUM:'.length);
     }
 
+    const txType = String(fd.get('type') || 'EXPENSE');
     const bankId = fd.get('bankAccountId') ? Number(fd.get('bankAccountId')) : null;
     const bankObj = bankId ? store.bankAccounts.find((b) => b.id === bankId) : null;
+    const toBankId = txType === 'TRANSFER' && fd.get('toBankAccountId') ? Number(fd.get('toBankAccountId')) : null;
+    const toBankObj = toBankId ? store.bankAccounts.find((b) => b.id === toBankId) : null;
     const cardId = fd.get('creditCardId') ? Number(fd.get('creditCardId')) : null;
 
+    if (txType === 'TRANSFER' && toBankId != null) {
+      if (!bankObj) {
+        showToast('Select From Bank account', 'warn');
+        return;
+      }
+      if (!toBankObj || bankObj.id === toBankObj.id) {
+        showToast('From Bank and To Bank must be different', 'warn');
+        return;
+      }
+    }
+
+    const rawTitle = String(fd.get('title') || '').trim();
+    const resolvedTitle = (txType === 'TRANSFER' && toBankObj && !rawTitle)
+      ? `Transfer: ${bankObj.bankName} → ${toBankObj.bankName}`
+      : rawTitle;
+    if (!resolvedTitle) {
+      showToast('Enter a transaction title', 'warn');
+      return;
+    }
+
     addOrUpdateTransaction({
-      title: String(fd.get('title') || '').trim(),
+      title: resolvedTitle,
       amount: parseFloat(fd.get('amount')) || 0,
-      type: String(fd.get('type') || 'EXPENSE'),
+      type: txType,
       category,
       customCategoryName,
       customCategoryEmoji,
       paymentMethod: String(fd.get('paymentMethod') || 'UPI'),
       bankAccountId: bankId,
       bankName: bankObj ? bankObj.bankName : null,
+      toBankAccountId: toBankId,
+      toBankName: toBankObj ? toBankObj.bankName : null,
       creditCardId: cardId,
       dateMillis: fromDateInputValue(String(fd.get('date') || '')),
       note: String(fd.get('note') || '').trim(),
@@ -2753,7 +2825,10 @@ document.addEventListener('submit', async (e) => {
         b.accountNumberLast4 = last4;
         b.initialBalance = initialBalance;
         b.colorHex = colorHex;
-        store.transactions.forEach((t) => { if (t.bankAccountId === editingId) t.bankName = bankName; });
+        store.transactions.forEach((t) => {
+          if (t.bankAccountId === editingId) t.bankName = bankName;
+          if (t.toBankAccountId === editingId) t.toBankName = bankName;
+        });
         store.borrowedItems.forEach((x) => { if (x.lentBankAccountId === editingId) x.lentBankName = bankName; });
       }
     } else {

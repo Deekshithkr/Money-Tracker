@@ -1121,7 +1121,7 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Money Tracker v1.8.0 (Build 9)",
+                    text = "Money Tracker v1.9.0 (Build 10)",
                     color = Color(0xFF6B7280),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium

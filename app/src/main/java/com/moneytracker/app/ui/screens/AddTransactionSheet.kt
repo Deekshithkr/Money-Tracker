@@ -104,7 +104,9 @@ fun AddTransactionSheet(
         newAccountLast4: String?,
         newCardLimit: Double,
         customCategoryName: String?,
-        customCategoryEmoji: String?
+        customCategoryEmoji: String?,
+        toBankAccountId: Long?,
+        toBankName: String?
     ) -> Unit
 ) {
     val initialType = editingTransaction?.type ?: prefillSms?.detectedType ?: defaultType
@@ -170,6 +172,12 @@ fun AddTransactionSheet(
     var selectedPaymentMethod by remember { mutableStateOf(initialMethod) }
     var selectedCreditCardId by remember { mutableStateOf(matchedCardId) }
     var selectedBankAccountId by remember { mutableStateOf(matchedBankId) }
+    var selectedToBankAccountId by remember {
+        mutableStateOf(
+            if (editingTransaction != null) editingTransaction.toBankAccountId
+            else bankAccounts.firstOrNull { it.id != matchedBankId }?.id
+        )
+    }
     var note by remember {
         mutableStateOf(
             editingTransaction?.note ?: prefillSms?.let { "SMS (${it.sender}): ${it.body.take(80)}" } ?: ""
@@ -207,6 +215,7 @@ fun AddTransactionSheet(
                 text = when {
                     editingTransaction != null -> "Edit Transaction"
                     prefillSms != null -> "Verify & Add from Message"
+                    type == TransactionType.TRANSFER -> "Bank Self Transfer"
                     else -> "Log New Transaction"
                 },
                 color = Color.White,
@@ -329,7 +338,7 @@ fun AddTransactionSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Debit (Expense) / Credit (Income) / Lend Money Toggle
+            // Debit (Expense) / Credit (Income) / Self Transfer / Lend Money Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -353,10 +362,11 @@ fun AddTransactionSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Debit (Expense)",
+                        text = "Debit",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
 
@@ -375,27 +385,62 @@ fun AddTransactionSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Credit (Income)",
+                        text = "Credit",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (type == TransactionType.TRANSFER) PrimaryNeon else Color.Transparent)
+                        .clickable {
+                            type = TransactionType.TRANSFER
+                            selectedCustomCategoryName = null
+                            selectedCustomCategoryEmoji = null
+                            selectedCategory = Category.OTHER
+                            if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD) {
+                                selectedPaymentMethod = PaymentMethod.UPI
+                            }
+                            if (selectedBankAccountId == null) {
+                                selectedBankAccountId = bankAccounts.firstOrNull()?.id
+                            }
+                            if (selectedToBankAccountId == null || selectedToBankAccountId == selectedBankAccountId) {
+                                selectedToBankAccountId = bankAccounts.firstOrNull { it.id != selectedBankAccountId }?.id
+                            }
+                            showError = false
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "⇄ Transfer",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
 
                 if (editingTransaction == null && prefillSms == null && onLendMoneySelected != null) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onLendMoneySelected() }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Lend Money",
+                            text = "Lend",
                             color = PrimaryNeon,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 11.sp,
+                            maxLines = 1
                         )
                     }
                 }
@@ -429,7 +474,9 @@ fun AddTransactionSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Title / Merchant (Mandatory *)
+            val isSelfTransferMode = type == TransactionType.TRANSFER
+
+            // Title / Merchant (Mandatory for Debit/Credit, Optional for Self Transfer)
             OutlinedTextField(
                 value = title,
                 onValueChange = {
@@ -438,13 +485,20 @@ fun AddTransactionSheet(
                 },
                 label = {
                     Row {
-                        Text("Title / Merchant (e.g. Starbucks, Rent)")
-                        Text(" *", color = ExpenseRed, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (isSelfTransferMode) "Transfer Label (optional — auto-fills From → To)"
+                            else "Title / Merchant (e.g. Starbucks, Rent)"
+                        )
+                        if (!isSelfTransferMode) {
+                            Text(" *", color = ExpenseRed, fontWeight = FontWeight.Bold)
+                        }
                     }
                 },
-                placeholder = { Text("Enter title") },
-                isError = showError && title.isBlank(),
-                supportingText = if (showError && title.isBlank()) {
+                placeholder = {
+                    Text(if (isSelfTransferMode) "e.g. Monthly Savings Transfer" else "Enter title")
+                },
+                isError = showError && !isSelfTransferMode && title.isBlank(),
+                supportingText = if (showError && !isSelfTransferMode && title.isBlank()) {
                     { Text("Title is required", color = ExpenseRed) }
                 } else null,
                 modifier = Modifier.fillMaxWidth(),
@@ -498,64 +552,66 @@ fun AddTransactionSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            if (!isSelfTransferMode) {
+                Spacer(modifier = Modifier.height(12.dp))
 
-            // Category Picker
-            Text(
-                text = "Category *",
-                color = Color(0xFF94A3B8),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
+                // Category Picker
+                Text(
+                    text = "Category *",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
 
-            val availableCategories = Category.values().filter {
-                if (type == TransactionType.INCOME) !it.isExpenseCategory || it == Category.OTHER else it.isExpenseCategory
-            }
-            val matchingCustomCategories = customCategories.filter {
-                it.isExpenseCategory == (type != TransactionType.INCOME)
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(availableCategories) { cat ->
-                    FilterChip(
-                        selected = selectedCustomCategoryName == null && selectedCategory == cat,
-                        onClick = {
-                            selectedCustomCategoryName = null
-                            selectedCustomCategoryEmoji = null
-                            selectedCategory = cat
-                        },
-                        label = { Text("${cat.emoji} ${cat.displayName}") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(cat.colorHex).copy(alpha = 0.35f),
-                            selectedLabelColor = Color.White
-                        )
-                    )
+                val availableCategories = Category.values().filter {
+                    if (type == TransactionType.INCOME) !it.isExpenseCategory || it == Category.OTHER else it.isExpenseCategory
+                }
+                val matchingCustomCategories = customCategories.filter {
+                    it.isExpenseCategory == (type != TransactionType.INCOME)
                 }
 
-                items(matchingCustomCategories, key = { "custom_cat_${it.id}_${it.name}" }) { customCat ->
-                    val isSelected = selectedCustomCategoryName.equals(customCat.name, ignoreCase = true)
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            selectedCustomCategoryName = customCat.name
-                            selectedCustomCategoryEmoji = customCat.emoji
-                            selectedCategory = Category.OTHER
-                        },
-                        label = { Text("${customCat.emoji} ${customCat.name}") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(customCat.colorHex).copy(alpha = 0.35f),
-                            selectedLabelColor = Color.White
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(availableCategories) { cat ->
+                        FilterChip(
+                            selected = selectedCustomCategoryName == null && selectedCategory == cat,
+                            onClick = {
+                                selectedCustomCategoryName = null
+                                selectedCustomCategoryEmoji = null
+                                selectedCategory = cat
+                            },
+                            label = { Text("${cat.emoji} ${cat.displayName}") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(cat.colorHex).copy(alpha = 0.35f),
+                                selectedLabelColor = Color.White
+                            )
                         )
-                    )
-                }
+                    }
 
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = { showAddCategoryDialog = true },
-                        label = { Text("+ Add Category", color = PrimaryNeon, fontWeight = FontWeight.Bold) }
-                    )
+                    items(matchingCustomCategories, key = { "custom_cat_${it.id}_${it.name}" }) { customCat ->
+                        val isSelected = selectedCustomCategoryName.equals(customCat.name, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedCustomCategoryName = customCat.name
+                                selectedCustomCategoryEmoji = customCat.emoji
+                                selectedCategory = Category.OTHER
+                            },
+                            label = { Text("${customCat.emoji} ${customCat.name}") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(customCat.colorHex).copy(alpha = 0.35f),
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showAddCategoryDialog = true },
+                            label = { Text("+ Add Category", color = PrimaryNeon, fontWeight = FontWeight.Bold) }
+                        )
+                    }
                 }
             }
 
@@ -563,15 +619,22 @@ fun AddTransactionSheet(
 
             // Payment Method Selector
             Text(
-                text = "Payment Method *",
+                text = if (isSelfTransferMode) "Transfer Mode *" else "Payment Method *",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(6.dp))
 
+            val availableMethods = remember(isSelfTransferMode) {
+                if (isSelfTransferMode) {
+                    PaymentMethod.values().filter { it != PaymentMethod.CREDIT_CARD }
+                } else {
+                    PaymentMethod.values().toList()
+                }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(PaymentMethod.values()) { method ->
+                items(availableMethods) { method ->
                     FilterChip(
                         selected = selectedPaymentMethod == method,
                         onClick = { selectedPaymentMethod = method },
@@ -584,8 +647,141 @@ fun AddTransactionSheet(
                 }
             }
 
+            // Bank-to-Bank Self Transfer From & To Selectors
+            if (isSelfTransferMode) {
+                Spacer(modifier = Modifier.height(12.dp))
+                if (bankAccounts.size < 2) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceElevated)
+                            .border(1.dp, WarningAmber.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "Add at least 2 Bank Accounts",
+                            color = WarningAmber,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Go to Accounts tab -> Add Bank / Card to create a source and destination bank account before logging a Self Transfer.",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "From Bank Account *",
+                        color = ExpenseRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(bankAccounts) { bank ->
+                            FilterChip(
+                                selected = selectedBankAccountId == bank.id,
+                                onClick = {
+                                    selectedBankAccountId = bank.id
+                                    if (selectedToBankAccountId == bank.id) {
+                                        selectedToBankAccountId = bankAccounts.firstOrNull { it.id != bank.id }?.id
+                                    }
+                                    if (showError) showError = false
+                                },
+                                label = {
+                                    Text("${bank.bankName} ${if (bank.accountNumberLast4.isNotBlank()) "(••${bank.accountNumberLast4})" else ""}")
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ExpenseRed,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "To Bank Account *",
+                            color = IncomeGreen,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(
+                            onClick = {
+                                val oldFrom = selectedBankAccountId
+                                val oldTo = selectedToBankAccountId
+                                if (oldFrom != null && oldTo != null && oldFrom != oldTo) {
+                                    selectedBankAccountId = oldTo
+                                    selectedToBankAccountId = oldFrom
+                                }
+                            }
+                        ) {
+                            Text("⇄ Swap From / To", color = PrimaryNeon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(bankAccounts) { bank ->
+                            val isSameAsSource = selectedBankAccountId == bank.id
+                            FilterChip(
+                                selected = selectedToBankAccountId == bank.id && !isSameAsSource,
+                                enabled = !isSameAsSource,
+                                onClick = {
+                                    selectedToBankAccountId = bank.id
+                                    if (showError) showError = false
+                                },
+                                label = {
+                                    Text("${bank.bankName} ${if (bank.accountNumberLast4.isNotBlank()) "(••${bank.accountNumberLast4})" else ""}")
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = IncomeGreen,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+
+                    val fromBankObj = bankAccounts.find { it.id == selectedBankAccountId }
+                    val toBankObj = bankAccounts.find { it.id == selectedToBankAccountId }
+                    if (fromBankObj != null && toBankObj != null && fromBankObj.id != toBankObj.id) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PrimaryNeon.copy(alpha = 0.14f))
+                                .border(1.dp, PrimaryNeon.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "⇄ ${fromBankObj.bankName}  →  ${toBankObj.bankName} (Balance-neutral overall; zero income/expense impact)",
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    } else if (showError) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Select two different bank accounts for From and To.",
+                            color = ExpenseRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             // Credit Card Selector
-            if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD) {
+            if (!isSelfTransferMode && selectedPaymentMethod == PaymentMethod.CREDIT_CARD) {
                 Spacer(modifier = Modifier.height(10.dp))
                 if (newAccountTypeChoice == "CARD" && newAccountName.isNotBlank()) {
                     Text(
@@ -624,8 +820,8 @@ fun AddTransactionSheet(
                 }
             }
 
-            // Linked Bank Account Selector
-            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD) {
+            // Linked Bank Account Selector (for regular Debit / Credit)
+            if (!isSelfTransferMode && selectedPaymentMethod != PaymentMethod.CREDIT_CARD) {
                 if (newAccountTypeChoice == "BANK" && newAccountName.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
@@ -681,28 +877,40 @@ fun AddTransactionSheet(
             // Save Button
             Button(
                 onClick = {
-                    if (title.isNotBlank() && parsedAmt > 0) {
-                        val effectiveNewChoice = if (newAccountTypeChoice != null && newAccountName.isNotBlank()) newAccountTypeChoice else null
-                        val chosenBank = if (effectiveNewChoice == null) bankAccounts.find { it.id == selectedBankAccountId } else null
+                    val effectiveNewChoice = if (newAccountTypeChoice != null && newAccountName.isNotBlank()) newAccountTypeChoice else null
+                    val chosenBank = if (effectiveNewChoice == null) bankAccounts.find { it.id == selectedBankAccountId } else null
+                    val chosenToBank = if (isSelfTransferMode) bankAccounts.find { it.id == selectedToBankAccountId } else null
+                    val isTransferValid = !isSelfTransferMode ||
+                        (chosenBank != null && chosenToBank != null && chosenBank.id != chosenToBank.id)
+                    val hasTitleOrTransfer = if (isSelfTransferMode) true else title.isNotBlank()
+
+                    if (hasTitleOrTransfer && parsedAmt > 0 && isTransferValid) {
+                        val finalTitle = if (isSelfTransferMode && title.isBlank()) {
+                            "Transfer: ${chosenBank!!.bankName} → ${chosenToBank!!.bankName}"
+                        } else {
+                            title.trim()
+                        }
                         val parsedLimit = newCardLimitText.trim().toDoubleOrNull() ?: 100000.0
                         onSave(
-                            title.trim(),
+                            finalTitle,
                             parsedAmt,
                             type,
-                            selectedCategory,
+                            if (isSelfTransferMode) Category.OTHER else selectedCategory,
                             selectedPaymentMethod,
-                            if (selectedPaymentMethod == PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) selectedCreditCardId else null,
-                            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) selectedBankAccountId else null,
-                            if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) chosenBank?.bankName else null,
+                            if (!isSelfTransferMode && selectedPaymentMethod == PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) selectedCreditCardId else null,
+                            if (isSelfTransferMode) chosenBank!!.id else if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) selectedBankAccountId else null,
+                            if (isSelfTransferMode) chosenBank!!.bankName else if (selectedPaymentMethod != PaymentMethod.CREDIT_CARD && effectiveNewChoice == null) chosenBank?.bankName else null,
                             note.trim(),
                             selectedDateMillis,
                             prefillSms?.smsHash ?: editingTransaction?.smsHash,
-                            effectiveNewChoice,
-                            if (effectiveNewChoice != null) newAccountName.trim() else null,
-                            if (effectiveNewChoice != null) newAccountLast4.trim() else null,
+                            if (isSelfTransferMode) null else effectiveNewChoice,
+                            if (!isSelfTransferMode && effectiveNewChoice != null) newAccountName.trim() else null,
+                            if (!isSelfTransferMode && effectiveNewChoice != null) newAccountLast4.trim() else null,
                             parsedLimit,
-                            selectedCustomCategoryName,
-                            selectedCustomCategoryEmoji
+                            if (isSelfTransferMode) null else selectedCustomCategoryName,
+                            if (isSelfTransferMode) null else selectedCustomCategoryEmoji,
+                            if (isSelfTransferMode) chosenToBank!!.id else null,
+                            if (isSelfTransferMode) chosenToBank!!.bankName else null
                         )
                         onDismiss()
                     } else {
@@ -714,13 +922,18 @@ fun AddTransactionSheet(
                     .height(50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (type == TransactionType.EXPENSE) ExpenseRed else IncomeGreen
+                    containerColor = when (type) {
+                        TransactionType.EXPENSE -> ExpenseRed
+                        TransactionType.INCOME -> IncomeGreen
+                        TransactionType.TRANSFER -> PrimaryNeon
+                    }
                 )
             ) {
                 Text(
                     text = when {
                         editingTransaction != null -> "Save Changes"
                         prefillSms != null -> "Add Transaction"
+                        isSelfTransferMode -> "Transfer Funds"
                         else -> "Save Transaction"
                     },
                     fontSize = 15.sp,

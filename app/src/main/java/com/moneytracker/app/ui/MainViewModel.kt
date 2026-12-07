@@ -38,6 +38,7 @@ import com.moneytracker.app.ui.components.MonthTrendData
 import com.moneytracker.app.update.AppReleaseInfo
 import com.moneytracker.app.update.AppUpdateHelper
 import com.moneytracker.app.update.UpdateCheckResult
+import com.moneytracker.app.util.BankCashFlowCalculator
 import com.moneytracker.app.util.DateFilterType
 import com.moneytracker.app.util.DateRangeFilter
 import com.moneytracker.app.util.DateRangeHelper
@@ -283,19 +284,7 @@ class MainViewModel(
         val smsList = extra.smsList
 
         // Combined all-time bank balances
-        val combinedIncomeAll = allTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
-        val combinedExpenseAll = allTx.filter { it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER }.sumOf { it.amount }
-        val combinedBalance = if (banks.isNotEmpty()) {
-            banks.sumOf { bank ->
-                val inflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-                val outflow = allTx.filter {
-                    it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER)
-                }.sumOf { it.amount }
-                bank.initialBalance + inflow - outflow
-            }
-        } else {
-            combinedIncomeAll - combinedExpenseAll
-        }
+        val combinedBalance = BankCashFlowCalculator.computeCombinedBalance(banks, allTx)
 
         // Transactions within selected date range
         val rangeStart = filter.startMillis
@@ -304,31 +293,18 @@ class MainViewModel(
 
         // Per-bank cashflows (current balance is always true running balance; inflows/outflows in selected period)
         val bankFlows = banks.map { bank ->
-            val allTimeInflow = allTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-            val allTimeOutflow = allTx.filter {
-                it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER)
-            }.sumOf { it.amount }
-
-            val periodInflow = periodAllTx.filter { it.bankAccountId == bank.id && it.type == TransactionType.INCOME }.sumOf { it.amount }
-            val periodOutflow = periodAllTx.filter {
-                it.bankAccountId == bank.id && (it.type == TransactionType.EXPENSE || it.type == TransactionType.TRANSFER)
-            }.sumOf { it.amount }
-
+            val metrics = BankCashFlowCalculator.computeBankMetrics(bank, allTx, periodAllTx)
             BankCashFlow(
                 bank = bank,
-                totalInflow = periodInflow,
-                totalOutflow = periodOutflow,
-                netCashFlow = periodInflow - periodOutflow,
-                currentBalance = bank.initialBalance + allTimeInflow - allTimeOutflow
+                totalInflow = metrics.periodInflow,
+                totalOutflow = metrics.periodOutflow,
+                netCashFlow = metrics.periodNetCashFlow,
+                currentBalance = metrics.currentBalance
             )
         }
 
         // Apply optional bank filter to period transactions
-        val scopedPeriodTx = if (selectedBankId == null) {
-            periodAllTx
-        } else {
-            periodAllTx.filter { it.bankAccountId == selectedBankId }
-        }
+        val scopedPeriodTx = periodAllTx.filter { BankCashFlowCalculator.matchesSelectedBank(it, selectedBankId) }
 
         val displayBalance = if (selectedBankId == null) {
             combinedBalance
@@ -508,7 +484,9 @@ class MainViewModel(
         newCardLimit: Double = 100000.0,
         appContext: Context? = null,
         customCategoryName: String? = null,
-        customCategoryEmoji: String? = null
+        customCategoryEmoji: String? = null,
+        toBankAccountId: Long? = null,
+        toBankName: String? = null
     ) {
         viewModelScope.launch(safeHandler) {
             var finalBankId = bankAccountId
@@ -561,7 +539,9 @@ class MainViewModel(
                 note = note,
                 smsHash = smsHash,
                 customCategoryName = customCategoryName,
-                customCategoryEmoji = customCategoryEmoji
+                customCategoryEmoji = customCategoryEmoji,
+                toBankAccountId = if (type == TransactionType.TRANSFER) toBankAccountId else null,
+                toBankName = if (type == TransactionType.TRANSFER) toBankName else null
             )
             repository.addTransaction(entity)
 
@@ -1281,7 +1261,7 @@ class MainViewModel(
             val mEnd = c.timeInMillis
 
             val scoped = allTx.filter {
-                it.dateMillis in mStart..mEnd && (selectedBankId == null || it.bankAccountId == selectedBankId)
+                it.dateMillis in mStart..mEnd && BankCashFlowCalculator.matchesSelectedBank(it, selectedBankId)
             }
             val inc = scoped.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
             val exp = scoped.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }

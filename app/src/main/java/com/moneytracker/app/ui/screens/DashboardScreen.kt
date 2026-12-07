@@ -118,6 +118,7 @@ fun DashboardScreen(
     onToggleRevealBalance: () -> Unit = {},
     onQuickAddExpense: () -> Unit,
     onQuickAddIncome: () -> Unit,
+    onQuickAddTransfer: () -> Unit = {},
     onAddBorrowed: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onExportExcel: () -> Unit = {},
@@ -994,11 +995,11 @@ fun DashboardScreen(
                         containerColor = ExpenseRed.copy(alpha = 0.2f),
                         contentColor = Color.White
                     ),
-                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 8.dp)
+                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Expense", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Expense", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 ElevatedButton(
@@ -1009,26 +1010,41 @@ fun DashboardScreen(
                         containerColor = IncomeGreen.copy(alpha = 0.2f),
                         contentColor = Color.White
                     ),
-                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 8.dp)
+                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Income", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Income", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+
+                ElevatedButton(
+                    onClick = onQuickAddTransfer,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.elevatedButtonColors(
+                        containerColor = PrimaryNeon.copy(alpha = 0.2f),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp)
+                ) {
+                    Text("⇄", color = PrimaryNeon, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Transfer", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 ElevatedButton(
                     onClick = onAddBorrowed,
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier.weight(0.95f),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.elevatedButtonColors(
-                        containerColor = PrimaryNeon.copy(alpha = 0.25f),
+                        containerColor = Color(0xFF334155).copy(alpha = 0.65f),
                         contentColor = Color.White
                     ),
-                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 8.dp)
+                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Lend / Split", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, tint = PrimaryNeon, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Lend", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
@@ -1275,8 +1291,13 @@ fun DashboardScreen(
             containerColor = Color(0xFF1E293B),
             title = { Text("Delete Transaction?", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
+                val txSign = when (tx.type) {
+                    TransactionType.EXPENSE -> "-"
+                    TransactionType.INCOME -> "+"
+                    TransactionType.TRANSFER -> "⇄"
+                }
                 Text(
-                    "Are you sure you want to delete \"${tx.title}\" (${if (tx.type == TransactionType.EXPENSE) "-" else "+"}$currencySymbol${formatter.format(tx.amount.toLong())})?",
+                    "Are you sure you want to delete \"${tx.title}\" ($txSign$currencySymbol${formatter.format(tx.amount.toLong())})?",
                     color = Color(0xFFCBD5E1)
                 )
             },
@@ -1338,13 +1359,14 @@ fun TransactionItemRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val badgeColor = if (tx.isSelfTransfer) PrimaryNeon else Color(tx.category.colorHex)
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .background(Color(tx.category.colorHex).copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                    .background(badgeColor.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(tx.displayCategoryEmoji, fontSize = 20.sp)
+                Text(tx.displayCategoryEmoji, fontSize = 20.sp, color = Color.White)
             }
 
             Column {
@@ -1359,8 +1381,13 @@ fun TransactionItemRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val subtitleText = if (tx.isSelfTransfer) {
+                        "${tx.bankName ?: "Bank"} → ${tx.toBankName ?: "Bank"} • ${tx.paymentMethod.icon} ${tx.paymentMethod.displayName}"
+                    } else {
+                        "${tx.displayCategoryName} • ${tx.paymentMethod.icon} ${tx.paymentMethod.displayName}"
+                    }
                     Text(
-                        text = "${tx.displayCategoryName} • ${tx.paymentMethod.icon} ${tx.paymentMethod.displayName}",
+                        text = subtitleText,
                         color = Color(0xFF94A3B8),
                         fontSize = 11.sp,
                         maxLines = 1
